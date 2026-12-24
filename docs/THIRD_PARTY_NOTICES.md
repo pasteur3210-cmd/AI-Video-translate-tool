@@ -4,5 +4,5 @@ This repository does not embed or redistribute third-party binary archives. The 
 - whisper.cpp v1.9.2 x64 CPU: https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2 ; MIT license retrieved from the versioned source.
 - Model: https://huggingface.co/ggerganov/whisper.cpp/blob/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-small-q5_1.bin ; model card MIT; original OpenAI Whisper: https://github.com/openai/whisper .
 - When available, Visual Studio's installed app-local Microsoft VC143 CRT redistributables may be copied alongside Whisper. Subject to Microsoft's redistributable software license; private evaluation only until distribution rights are reviewed.
-- Windows PowerShell/System.Speech and Windows voices remain OS-provided; no voice redistributed.
+- Windows desktop SAPI and Windows voices remain OS-provided; no voice redistributed. pywin32 308 (https://github.com/mhammond/pywin32) is the pinned Windows COM bridge, bundled by PyInstaller; retain upstream license notices.
 - PyInstaller and Python runtime: pinned in build requirements; retain upstream license files included in the build where provided. 

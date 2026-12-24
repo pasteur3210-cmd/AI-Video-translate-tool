@@ -1,4 +1,4 @@
-"""Local Windows SAPI bridge. No online speech, no fake voice in production."""
+"""Local Windows SAPI COM. No online speech, no fake voice in production."""
 from __future__ import annotations
 import sys, wave, math, os, shutil, struct
 from pathlib import Path
@@ -18,18 +18,7 @@ def normalize(src,dest,ffmpeg,runner,tempo=1):
     if tempo!=1:args+=['-af',f'atempo={tempo:.8f}']
     args+=['-ac','1','-ar',str(RATE),'-c:a','pcm_s16le',dest]
     runner.run(args);return frames(dest)
-def sapi_list(runner):
-    if os.name!='nt':raise ToolError('Windows System.Speech needs Windows 11.')
-    out=runner.run(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',resource('scripts/speech_bridge.ps1'),'-ListVoices'])
-    try: return json.loads(out.strip().lstrip('\ufeff'))
-    except ValueError:raise ToolError('Voice enumeration did not return valid JSON.')
-def render_sapi(text,voice,rate,dest,runner):
-    if os.name!='nt':raise ToolError('Windows System.Speech needs Windows 11.')
-    request=Path(dest).with_suffix('.json')
-    write_json(request,{'text':text,'voice':voice,'rate':rate,'output':str(Path(dest).resolve())})
-    try:runner.run(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',resource('scripts/speech_bridge.ps1'),'-Request',request])
-    finally:request.unlink(missing_ok=True)
-    if not Path(dest).is_file():raise ToolError('SAPI returned no WAV.')
+from .sapi import sapi_list, render_sapi
 def budget(block,guard_ms=80):
     n=(block['end_ms']-block['start_ms']-guard_ms)*RATE//1000
     if n<=0:raise ToolError('Narration window too short.')

@@ -10,6 +10,7 @@ from .media import *
 from .voice import *
 from .translation import approved_api
 from .dependencies import Dependencies, environment_check, choose_voice
+from .ui_layout import place, scroll_text, literal_replace
 
 CONFIG=Path(os.environ.get('LOCALAPPDATA',str(Path.home()))) / 'AITrainingVideoTool' / 'settings.json'
 def open_local(path):
@@ -19,7 +20,7 @@ def open_local(path):
     else:subprocess.Popen(['xdg-open',path])
 class App:
     def __init__(self):
-        self.root=tk.Tk();self.root.title(f'{APP_NAME} {VERSION}');self.root.geometry('1250x785');self.root.minsize(980,600)
+        self.root=tk.Tk();self.root.title(f'{APP_NAME} {VERSION}');place(self.root,self.root,(1250,785))
         self.root.protocol('WM_DELETE_WINDOW',self.close)
         self.project=None;self.lock=None;self.running=False;self.runner=None;self.events=queue.Queue();self.controls=[]
         try:self.config=read_json(CONFIG) if CONFIG.is_file() else {}
@@ -39,6 +40,10 @@ class App:
         ttk.Label(bar,text='Mode').pack(side='left');ttk.Combobox(bar,textvariable=self.quick,values=['Quick','Advanced'],state='readonly',width=12).pack(side='left',padx=8)
         self.btn(bar,'Run Next Stage',self.run_next);self.btn(bar,'Save Project',self.save)
         ttk.Label(bar,textvariable=self.environment_status,foreground='#176b46').pack(side='right')
+        bottom=ttk.Frame(self.root,padding=(12,5));bottom.pack(fill='x',side='bottom')
+        self.cancel_btn=ttk.Button(bottom,text='Cancel Job',command=self.cancel,state='disabled');self.cancel_btn.pack(side='right')
+        self.progress=ttk.Progressbar(bottom,mode='indeterminate',length=150);self.progress.pack(side='right',padx=8)
+        ttk.Label(bottom,textvariable=self.status,wraplength=820).pack(side='left',fill='x',expand=True)
         self.tabs=ttk.Notebook(self.root);self.tabs.pack(fill='both',expand=True,padx=12,pady=10)
         self.pages={}
         for name in ['Project','Transcribe','Review','Translation','Narration','Timeline','Export & QA','Settings & Logs']:
@@ -50,10 +55,6 @@ class App:
             self.pages[name]=f
             self.page_outer=getattr(self,'page_outer',{});self.page_outer[name]=outer
         self.trees={};self.build_project();self.build_transcribe();self.build_review();self.build_translation();self.build_voice();self.build_timeline();self.build_export();self.build_settings()
-        bottom=ttk.Frame(self.root,padding=(12,5));bottom.pack(fill='x',side='bottom')
-        self.cancel_btn=ttk.Button(bottom,text='Cancel Job',command=self.cancel,state='disabled');self.cancel_btn.pack(side='right')
-        self.progress=ttk.Progressbar(bottom,mode='indeterminate',length=150);self.progress.pack(side='right',padx=8)
-        ttk.Label(bottom,textvariable=self.status,wraplength=820).pack(side='left',fill='x',expand=True)
         self.root.after(100,self.poll)
         self.root.after(250,self.initial_check)
     def run(self):self.root.mainloop()
@@ -152,7 +153,11 @@ class App:
         self.line(f,'Model','new_model','OPH-4941');self.line(f,'Workflow','workflow','FQC');self.line(f,'Project Title','title','Training')
         self.line(f,'Source video','source',browse='video');self.line(f,'Projects folder','parent',str(Path.home()/'AITrainingVideoProjects'),browse='dir')
         r=self.strip(f);self.btn(r,'Create Project',self.new_project);self.btn(r,'Open Existing',self.open_project);self.btn(r,'Preview Source',lambda:open_local(self.require().data['source']));self.btn(r,'Export Profile',self.export_profile);self.btn(r,'Import Profile',self.import_profile)
+        self.btn(self.strip(f),'Relink Source',self.relink_source)
         self.media_label=tk.StringVar(value='');ttk.Label(f,textvariable=self.media_label,wraplength=1050,justify='left').pack(anchor='w',pady=14)
+    def relink_source(self):
+        p=self.require();name=filedialog.askopenfilename(filetypes=[('Video','*.mp4 *.mov *.mkv')])
+        if name:self.start('Verify replacement source',lambda r:p.relink_source(name))
     def new_project(self):
         src=self.v('source').get();model=self.v('new_model').get();wf=self.v('workflow').get();title=self.v('title').get();parent=self.v('parent').get()
         if not Path(src).is_file():raise ToolError('Choose a valid video.')
@@ -184,10 +189,20 @@ class App:
     def import_chinese(self):
         p=self.require();name=filedialog.askopenfilename(filetypes=[('Timed transcript','*.srt *.tsv')])
         if name:
-            rows=validate(read_timed(name,'C'),p.duration);p.set_track('raw',rows);p.set_track('zh',[dict(c) for c in rows]);self.refresh()
+            rows=validate(read_timed(name,'C'),p.duration)
+            if p.data['zh'] and not messagebox.askyesno(APP_NAME,'Replace original AND corrected Chinese? For corrected-only import, use Review instead.'):return
+            p.set_track('raw',rows);p.set_track('zh',[dict(c) for c in rows]);self.refresh()
+    def import_corrected(self):
+        p=self.require()
+        name=filedialog.askopenfilename(filetypes=[('Corrected transcript','*.srt *.tsv')])
+        if not name:return
+        rows=validate(read_timed(name,'C'),p.duration)
+        if p.data['zh'] and not messagebox.askyesno(APP_NAME,'Replace corrected Chinese only? Raw transcript is preserved; downstream approvals are invalidated.'):return
+        p.set_track('zh',rows);self.refresh()
     def build_review(self):
         f=self.pages['Review'];self.note(f,'Review corrected Chinese against the original recording and technical specification. Original transcript remains separate.')
-        r=self.strip(f);self.btn(r,'Edit Selected',lambda:self.edit('zh'));self.btn(r,'Split Selected',lambda:self.split('zh'));self.btn(r,'Merge Next',lambda:self.merge('zh'));self.btn(r,'Approve Chinese',lambda:self.approve('zh'));self.btn(r,'Edit Glossary',self.glossary);self.btn(r,'Term Suggestions',self.terms)
+        r=self.strip(f);self.btn(r,'Edit Selected',lambda:self.edit('zh'));self.btn(r,'Split Selected',lambda:self.split('zh'));self.btn(r,'Merge Next',lambda:self.merge('zh'));self.btn(r,'Approve Chinese',lambda:self.approve('zh'));r=self.strip(f);self.btn(r,'Edit Glossary',self.glossary);self.btn(r,'Term Suggestions',self.terms)
+        r=self.strip(f);self.btn(r,'Import Corrected SRT / TSV',self.import_corrected);self.btn(r,'Find / Replace',lambda:self.find_replace('zh'));r=self.strip(f);self.btn(r,'Previous',lambda:self.move_row('zh',-1));self.btn(r,'Next',lambda:self.move_row('zh',1));self.btn(r,'Play Selected Segment',lambda:self.preview('zh'))
         self.tree(f,'zh')
     def tree(self,parent,key):
         frm=ttk.Frame(parent);frm.pack(fill='both',expand=True,pady=5)
@@ -203,23 +218,79 @@ class App:
         if not sel:raise ToolError('Select one row.')
         idx=next(i for i,c in enumerate(p.data[key]) if c['id']==sel[0])
         return p,idx
+    def dialog(self,title):
+        win=tk.Toplevel(self.root);win.title(title);win.transient(self.root);place(win,self.root,(850,560))
+        win.grab_set();win.bind('<Escape>',lambda e:win.destroy())
+        return win
     def text_dialog(self,title,initial,extra='',readonly=False):
-        win=tk.Toplevel(self.root);win.title(title);win.geometry('790x500');win.transient(self.root);win.grab_set()
-        if extra:ttk.Label(win,text=extra,wraplength=750).pack(fill='x',padx=10,pady=8)
-        txt=tk.Text(win,wrap='word',font=('Segoe UI',11));txt.pack(fill='both',expand=True,padx=10,pady=6);txt.insert('1.0',initial)
-        if readonly:txt.configure(state='disabled')
-        result=[]
+        win=self.dialog(title);result=[]
+        footer=ttk.Frame(win,padding=8);footer.pack(side='bottom',fill='x')
         def ok():result.append(txt.get('1.0','end-1c'));win.destroy()
-        f=ttk.Frame(win);f.pack(fill='x',padx=10,pady=6);ttk.Button(f,text='Approve / Continue' if readonly else 'Apply',command=ok).pack(side='right');ttk.Button(f,text='Cancel',command=win.destroy).pack(side='right',padx=4)
-        win.wait_window();return result[0] if result else None
+        ttk.Button(footer,text='Approve / Continue' if readonly else 'Apply',command=ok).pack(side='right')
+        ttk.Button(footer,text='Cancel',command=win.destroy).pack(side='right',padx=4)
+        if extra:
+            lbl=ttk.Label(win,text=extra,wraplength=650,justify='left');lbl.pack(fill='x',padx=10,pady=8)
+            win.bind('<Configure>',lambda e:lbl.configure(wraplength=max(160,win.winfo_width()-24)) if e.widget==win else None)
+        txt=scroll_text(win,initial,readonly)
+        win.bind('<Control-Return>',lambda e:ok())
+        txt.focus_set();win.wait_window();return result[0] if result else None
     def edit(self,key):
         p,i=self.selected(key);c=p.data[key][i]
-        init=json.dumps({'start':tc(c['start_ms']),'end':tc(c['end_ms']),'text':c['text'],**({'parent':c.get('parent','')} if key=='en_sub' else {})},ensure_ascii=False,indent=2)
-        val=self.text_dialog('Edit '+c['id'],init,'Edit JSON fields; times use HH:MM:SS,mmm. Source IDs are preserved.')
-        if val is None:return
-        obj=json.loads(val);row=dict(c,start_ms=ms(obj['start']),end_ms=ms(obj['end']),text=obj['text'])
-        if key=='en_sub':row['parent']=obj.get('parent','')
-        rows=[dict(x) for x in p.data[key]];rows[i]=row;rows.sort(key=lambda x:x['start_ms']);p.set_track(key,rows);self.refresh()
+        win=self.dialog('Edit '+c['id'])
+        footer=ttk.Frame(win,padding=8);footer.pack(side='bottom',fill='x')
+        start=tk.StringVar(value=tc(c['start_ms']));end=tk.StringVar(value=tc(c['end_ms']))
+        def save_edit():
+            try:
+                row=dict(c,start_ms=ms(start.get()),end_ms=ms(end.get()),text=txt.get('1.0','end-1c'))
+                if key=='en_sub':row['parent']=parent.get()
+                rows=[dict(x) for x in p.data[key]];rows[i]=row;rows.sort(key=lambda x:x['start_ms'])
+                p.set_track(key,rows);self.refresh();win.destroy()
+            except Exception as exc:messagebox.showerror(APP_NAME,str(exc),parent=win)
+        ttk.Button(footer,text='Save Changes',command=save_edit).pack(side='right')
+        ttk.Button(footer,text='Cancel',command=win.destroy).pack(side='right',padx=4)
+        fields=ttk.Frame(win,padding=8);fields.pack(fill='x')
+        for label,var in [('Start Time',start),('End Time',end)]:
+            row=ttk.Frame(fields);row.pack(fill='x',pady=2);ttk.Label(row,text=label,width=12).pack(side='left',padx=4);ttk.Entry(row,textvariable=var,width=18).pack(side='left',padx=4)
+        if key=='en_sub':
+            parent=tk.StringVar(value=c.get('parent',''));row=ttk.Frame(win,padding=8);row.pack(fill='x')
+            ttk.Label(row,text='Narration ID').pack(side='left');ttk.Entry(row,textvariable=parent).pack(side='left',padx=6)
+        ttk.Label(win,text='Subtitle / Narration Text (Ctrl+Enter to save)').pack(anchor='w',padx=10)
+        txt=scroll_text(win,c['text']);txt.focus_set()
+        win.bind('<Control-Return>',lambda e:save_edit());win.wait_window()
+    def move_row(self,key,delta):
+        t=self.trees[key];ids=t.get_children()
+        if not ids:return
+        selected=t.selection();i=ids.index(selected[0]) if selected else (-1 if delta>0 else len(ids))
+        n=ids[max(0,min(len(ids)-1,i+delta))];t.selection_set(n);t.focus(n);t.see(n)
+    def find_replace(self,key):
+        p=self.require();win=self.dialog('Find / Replace')
+        footer=ttk.Frame(win,padding=8);footer.pack(side='bottom',fill='x')
+        find=tk.StringVar();replace=tk.StringVar();label=tk.StringVar(value='Literal, case-sensitive text search.')
+        for title,var in [('Find',find),('Replace with',replace)]:
+            row=ttk.Frame(win,padding=8);row.pack(fill='x');ttk.Label(row,text=title,width=16).pack(side='left');ttk.Entry(row,textvariable=var).pack(side='left',fill='x',expand=True)
+        ttk.Label(win,textvariable=label,wraplength=400).pack(anchor='w',padx=8,pady=4)
+        def matches():
+            q=find.get()
+            if not q:label.set('Enter text to find.');return []
+            return [r['id'] for r in p.data[key] if q in r['text']]
+        def next_match():
+            ids=matches()
+            if not ids:label.set('No matches (or empty search).');return
+            t=self.trees[key];sel=t.selection();i=ids.index(sel[0])+1 if sel and sel[0] in ids else 0
+            target=ids[i%len(ids)];t.selection_set(target);t.see(target);label.set(f'{len(ids)} matching segments; selected {target}.')
+        def replace_all():
+            try:
+                rows,count=literal_replace(p.data[key],find.get(),replace.get())
+                if not count:label.set('No matches.');return
+                if rows==p.data[key]:label.set('No changes.');return
+                validate(rows,p.duration)
+                if messagebox.askyesno(APP_NAME,f'Replace {count} occurrence(s)? This invalidates downstream approvals.',parent=win):
+                    p.set_track(key,rows);self.refresh();label.set(f'Replaced {count} occurrence(s).')
+            except Exception as exc:messagebox.showerror(APP_NAME,str(exc),parent=win)
+        ttk.Button(footer,text='Close',command=win.destroy).pack(side='right')
+        ttk.Button(footer,text='Replace All',command=replace_all).pack(side='right',padx=4)
+        ttk.Button(footer,text='Find Next',command=next_match).pack(side='right',padx=4)
+        win.wait_window()
     def split(self,key):
         p,i=self.selected(key);c=p.data[key][i];words=c['text'].split()
         a=c['text'][:len(c['text'])//2];b=c['text'][len(c['text'])//2:]
@@ -263,7 +334,8 @@ class App:
     def build_translation(self):
         f=self.pages['Translation'];self.note(f,'Offline: edit/import English. External text exchange or authorized API sends only text you explicitly approve. No media upload.')
         r=self.strip(f);self.btn(r,'Create English Draft',self.create_draft);self.btn(r,'Import English SRT / TSV',self.import_blocks);self.btn(r,'Export AI Request',self.export_request);self.btn(r,'Import AI JSON',self.import_response);self.btn(r,'Approved API',self.api)
-        r=self.strip(f);self.btn(r,'Edit Selected',lambda:self.edit('blocks'));self.btn(r,'Split Selected',lambda:self.split('blocks'));self.btn(r,'Merge Next',lambda:self.merge('blocks'));self.btn(r,'Approve Narration',lambda:self.approve('blocks'));self.btn(r,'Preview Range',lambda:self.preview('blocks'))
+        r=self.strip(f);self.btn(r,'Edit Selected',lambda:self.edit('blocks'));self.btn(r,'Split Selected',lambda:self.split('blocks'));self.btn(r,'Merge Next',lambda:self.merge('blocks'));self.btn(r,'Approve Narration',lambda:self.approve('blocks'));r=self.strip(f);self.btn(r,'Preview Range',lambda:self.preview('blocks'))
+        self.btn(self.strip(f),'Find / Replace',lambda:self.find_replace('blocks'))
         self.tree(f,'blocks')
     def create_draft(self):
         p=self.require()
@@ -310,9 +382,10 @@ class App:
         self.start('Authorized AI translation',job,self.apply_response)
     def build_voice(self):
         f=self.pages['Narration'];self.note(f,'Narration blocks are independent of short subtitle cues. Use actual installed US English voice. Higher speed needs listening review.')
-        self.voice_combo=self.line(f,'Voice','voice','Microsoft Zira Desktop',choices=['Microsoft Zira Desktop'])
+        self.voice_combo=self.line(f,'Voice','voice','',choices=['Microsoft Zira Desktop'])
         self.line(f,'Maximum SAPI rate','maxrate','4',choices=['0','1','2','3','4','5','6','7','8','9','10']);self.line(f,'Maximum tempo multiplier','maxtempo','1.15',choices=['1.00','1.05','1.10','1.15'])
-        r=self.strip(f);self.btn(r,'Check Installed Voices',self.check_voices);self.btn(r,'Generate / Fit All',self.generate);self.btn(r,'Import Existing English WAV',self.import_audio);self.btn(r,'Listen Master',lambda:open_local(verify_master(self.require(),False)));self.btn(r,'Approve Voice',self.approve_voice)
+        r=self.strip(f);self.btn(r,'Check Installed Voices',self.check_voices);self.btn(r,'Generate / Fit All',self.generate);self.btn(r,'Import Existing English WAV',self.import_audio);r=self.strip(f);self.btn(r,'Listen Master',lambda:open_local(verify_master(self.require(),False)));self.btn(r,'Approve Voice',self.approve_voice)
+        self.btn(self.strip(f),'Test Voice',self.test_voice)
         self.voice_label=tk.StringVar();ttk.Label(f,textvariable=self.voice_label,wraplength=1000).pack(anchor='w',pady=10)
         self.note(f,'All blocks are checked. Failed timing is listed in voice_timing.csv; edit the narration and retry. Unchanged segments are reused from cache. No clipped speech.')
         self.btn(self.strip(f),'Open Timing Report',lambda:open_local(self.require().root/'05_voice'/'voice_timing.csv'))
@@ -325,10 +398,20 @@ class App:
         self.v('voice').set(choice)
         return choice
     def check_voices(self):
+        self.apply_voices([])
         def done(v):
             if not self.apply_voices(v):
-                messagebox.showwarning(APP_NAME,'No enabled en-US female System.Speech voice. Install an approved English speech pack or explicitly choose another available voice.')
+                messagebox.showwarning(APP_NAME,'No enabled en-US female Windows SAPI voice. Install an approved English speech pack or explicitly choose another available voice.')
         self.start('Enumerate Windows voices',sapi_list,done)
+    def test_voice(self):
+        voice=self.v('voice').get()
+        if voice not in self.voice_info:raise ToolError('Check Installed Voices and select an English voice first.')
+        folder=CONFIG.parent/'voice_test';folder.mkdir(parents=True,exist_ok=True)
+        dest=folder/'voice_test.wav'
+        def job(r):
+            render_sapi('This is the English voice test for the AI Training Video Tool.',voice,0,dest,r)
+            return dest
+        self.start('Test Windows voice',job,open_local)
     def generate(self):
         p=self.require();ff,_=self.tools();voice=self.v('voice').get();r=int(self.v('maxrate').get());tempo=float(self.v('maxtempo').get())
         if any('[TRANSLATE]' in b['text'] for b in p.data['blocks']):raise ToolError('Finish English translation first.')
@@ -348,7 +431,7 @@ class App:
             p.data['voice']['reviewed']=True;p.save();self.refresh()
     def build_timeline(self):
         f=self.pages['Timeline'];self.note(f,'Edit English display cues separately from narration. Auto timing is approximate; preview and approve. Chinese and bilingual tracks can be exported separately.')
-        r=self.strip(f);self.btn(r,'Import English Subtitle SRT',self.import_sub);self.btn(r,'Auto Split / Align',self.auto_sub);self.btn(r,'Edit Selected',lambda:self.edit('en_sub'));self.btn(r,'Split Selected',lambda:self.split('en_sub'));self.btn(r,'Merge Next',lambda:self.merge('en_sub'));self.btn(r,'Approve English Subtitles',lambda:self.approve('en_sub'));self.btn(r,'Preview Range',lambda:self.preview('en_sub'))
+        r=self.strip(f);self.btn(r,'Import English Subtitle SRT',self.import_sub);self.btn(r,'Auto Split / Align',self.auto_sub);self.btn(r,'Edit Selected',lambda:self.edit('en_sub'));self.btn(r,'Split Selected',lambda:self.split('en_sub'));self.btn(r,'Merge Next',lambda:self.merge('en_sub'));r=self.strip(f);self.btn(r,'Approve English Subtitles',lambda:self.approve('en_sub'));self.btn(r,'Preview Range',lambda:self.preview('en_sub'))
         pane=ttk.Panedwindow(f,orient=tk.VERTICAL);pane.pack(fill='both',expand=True)
         a=ttk.Labelframe(pane,text='English display timeline');b=ttk.Labelframe(pane,text='Bilingual display timeline');pane.add(a,weight=2);pane.add(b,weight=1)
         self.tree(a,'en_sub')
@@ -356,8 +439,8 @@ class App:
         self.tree(b,'bi_sub')
     def preview(self,key):
         p,i=self.selected(key);c=p.data[key][i];ff,_=self.tools()
-        english=bool(p.data.get('voice'))
-        self.start('Render range preview',lambda r:preview_range(p,ff,r,c['start_ms'],c['end_ms'],english,key if key in ('en_sub','bi_sub') else None),open_local)
+        english=key!='zh' and bool(p.data.get('voice'))
+        self.start('Render range preview',lambda r:preview_range(p,ff,r,c['start_ms'],c['end_ms'],english,key if key in ('zh','en_sub','bi_sub') else None),open_local)
     def import_sub(self):
         p=self.require();name=filedialog.askopenfilename(filetypes=[('SubRip','*.srt')])
         if name:p.set_track('en_sub',associate(parse_srt(name),p.data['blocks']));self.refresh()
@@ -421,6 +504,9 @@ class App:
             self.dep_label.set('\n'.join(f"{x['item']}: {x['status']} | {x['detail']}" for x in rows))
             self.environment_status.set(f'Environment: {len(blocked)} BLOCKED' if blocked else 'Environment: READY')
             if initial and blocked:self.select('Settings & Logs')
+            if not initial:
+                msg=f'{len(rows)-len(blocked)}/{len(rows)} READY. '+('Blocked: '+', '.join(x['item'] for x in blocked) if blocked else 'All dependencies ready.')
+                (messagebox.showwarning if blocked else messagebox.showinfo)(APP_NAME,msg+'\nSee Settings & Logs for full details.')
         self.start('Dependency check',job,done)
     def select(self,name):self.tabs.select(self.page_outer[name])
     def run_next(self):

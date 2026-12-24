@@ -97,7 +97,8 @@ def environment_check(deps,settings,folder,runner,voice_list,min_free=512*1024*1
     def binary(field):
         path=deps.resolve(field,settings.get(field,''))
         if field=='whisper':
-            runner.run([path,'-h'],cwd=Path(path).parent)
+            from .media import whisper_help
+            whisper_help(path,runner)
             return Path(path).name
         version=runner.run([path,'-version']).splitlines()[0]
         if field=='ffmpeg':ffmpeg_capabilities(path,runner)

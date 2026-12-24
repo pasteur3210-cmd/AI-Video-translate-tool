@@ -1,1 +1,2 @@
-# Standard library runtime; FFmpeg/FFprobe, Whisper CPU and model are bundled by Windows build; Windows SAPI and PowerShell are OS-provided.
+# Windows COM bridge bundled by PyInstaller; no runtime installation.
+pywin32==308; sys_platform == "win32"

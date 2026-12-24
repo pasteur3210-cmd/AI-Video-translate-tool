@@ -1,9 +1,78 @@
 """External process runner, probe, ASR and export; no network."""
 from __future__ import annotations
-import json, os, subprocess, time, threading, queue, uuid, shutil, wave
+import json, os, subprocess, time, threading, queue, uuid, shutil, wave, tempfile, locale, codecs
 from pathlib import Path
 from .core import *
 class Cancelled(ToolError): pass
+def decode_process(data):
+    """UTF BOM / strict UTF8 first, then Windows ANSI/OEM; never mojibake UTF8 replacement first."""
+    if data.startswith((codecs.BOM_UTF16_LE,codecs.BOM_UTF16_BE)):return data.decode('utf-16',errors='replace')
+    try:return data.decode('utf-8-sig')
+    except UnicodeDecodeError:pass
+    encodings=[locale.getpreferredencoding(False)]
+    if os.name=='nt':
+        import ctypes
+        encodings=['cp'+str(ctypes.windll.kernel32.GetACP()),'cp'+str(ctypes.windll.kernel32.GetOEMCP())]+encodings
+    for encoding in dict.fromkeys(encodings):
+        try:return data.decode(encoding)
+        except (UnicodeError,LookupError):pass
+    return data.decode('utf-8',errors='replace')
+
+def ascii_work_root():
+    """A writable ASCII path is needed only for native Whisper narrow-path I/O."""
+    candidates=[tempfile.gettempdir(),os.environ.get('TEMP'),os.environ.get('TMP'),os.environ.get('LOCALAPPDATA')]
+    for candidate in dict.fromkeys(x for x in candidates if x):
+        p=Path(candidate)
+        if os.name=='nt' and not str(p).isascii():
+            try:
+                import ctypes
+                buf=ctypes.create_unicode_buffer(32768)
+                n=ctypes.windll.kernel32.GetShortPathNameW(str(p),buf,len(buf))
+                if 0<n<len(buf):p=Path(buf.value)
+            except Exception:pass
+        if p.is_dir() and str(p).isascii():
+            try:
+                with tempfile.NamedTemporaryFile(dir=p):pass
+                return p
+            except OSError:pass
+    raise ToolError('No writable ASCII temporary directory for Whisper. Set TEMP and TMP to an existing writable English-path folder, then restart.')
+
+def whisper_help(path,runner):
+    exe=Path(path).resolve()
+    if str(exe).isascii():
+        return runner.run([exe,'-h'],cwd=exe.parent)
+    root=ascii_work_root()
+    with tempfile.TemporaryDirectory(prefix='atvt_whisper_help_',dir=root) as tmp:
+        stage=Path(tmp)
+        for src,dst in [(exe,stage/'whisper-cli.exe')]+[(p,stage/p.name) for p in exe.parent.glob('*.dll')]:
+            runner.check();shutil.copyfile(src,dst)
+        return runner.run([stage/'whisper-cli.exe','-h'],cwd=stage)
+
+def whisper_run(whisper,model,audio,out,threads,runner):
+    paths=[Path(x).resolve() for x in (whisper,model,audio,out)]
+    exe,model,audio,out=paths
+    def invoke(exe,model,audio,out):
+        runner.run([exe,'-m',model,'-f',audio,'-l','zh','-t',str(threads),'-ng','-otxt','-osrt','-of',out],cwd=exe.parent)
+    if all(str(p).isascii() for p in paths):
+        invoke(exe,model,audio,out)
+        return
+    # Native narrow-path loader can corrupt Unicode argv. Stage only when required.
+    runner.notify('Preparing ASCII-path Whisper workspace...')
+    root=ascii_work_root()
+    needed=sum(p.stat().st_size for p in [exe,model,audio])+sum(p.stat().st_size for p in exe.parent.glob('*.dll'))
+    if shutil.disk_usage(root).free<needed+64*1024*1024:raise ToolError('Insufficient temporary space for Unicode-path Whisper staging.')
+    with tempfile.TemporaryDirectory(prefix='atvt_whisper_',dir=root) as scratch:
+        stage=Path(scratch)
+        if not str(stage).isascii():raise ToolError('Whisper temporary path is not ASCII.')
+        e=stage/'whisper-cli.exe';m=stage/'model.bin';a=stage/'audio.wav';o=stage/'result'
+        for src,dst in [(exe,e),(model,m),(audio,a)]+[(p,stage/p.name) for p in exe.parent.glob('*.dll')]:
+            runner.check();shutil.copyfile(src,dst)
+        invoke(e,m,a,o)
+        for ext in ('.srt','.txt'):
+            f=o.with_suffix(ext)
+            if f.is_file():shutil.copyfile(f,out.with_suffix(ext))
+        runner.check()
+
 class Runner:
     def __init__(self,log=None,notify=lambda msg:None):
         self.cancel=threading.Event(); self.log=Path(log) if log else None; self.notify=notify
@@ -28,10 +97,10 @@ class Runner:
                     raise Cancelled('Job cancelled.')
         if self.log:
             self.log.parent.mkdir(parents=True,exist_ok=True)
-            with self.log.open('a',encoding='utf-8') as f: f.write(f'\n[{now()}] {Path(args[0]).name} exit={p.returncode}\n'+err.decode('utf-8',errors='replace')[-16000:]+'\n')
-        if p.returncode: raise ToolError(f'{Path(args[0]).name} failed ({p.returncode}): '+err.decode('utf-8',errors='replace')[-1500:])
+            with self.log.open('a',encoding='utf-8') as f: f.write(f'\n[{now()}] {Path(args[0]).name} exit={p.returncode}\n'+decode_process(err)[-16000:]+'\n')
+        if p.returncode: raise ToolError(f'{Path(args[0]).name} failed ({p.returncode}): '+decode_process(err)[-1500:])
         self.check()
-        return out.decode('utf-8',errors='replace')
+        return decode_process(out)
 def probe(path,ffprobe,runner):
     j=json.loads(runner.run([ffprobe,'-v','error','-show_streams','-show_format','-of','json',str(path)]))
     vs=[v for v in j['streams'] if v['codec_type']=='video' and not v.get('disposition',{}).get('attached_pic')]
@@ -64,7 +133,7 @@ def transcribe(project,ffmpeg,whisper,model,threads,runner,audio_index=0):
     if not 1<=int(threads)<=64:raise ToolError('CPU threads must be 1-64.')
     out=project.root/'02_asr'/('run_'+uuid.uuid4().hex[:8])
     runner.notify('Recognizing Chinese locally (duration varies)...')
-    runner.run([whisper,'-m',Path(model).resolve(),'-f',audio,'-l','zh','-t',str(threads),'-ng','-otxt','-osrt','-of',out],cwd=Path(whisper).resolve().parent)
+    whisper_run(whisper,model,audio,out,threads,runner)
     f=out.with_suffix('.srt')
     if not f.is_file():raise ToolError('Whisper did not return subtitle output.')
     raw=parse_srt(f,'C')
@@ -109,7 +178,7 @@ def export_video(project,ffmpeg,ffprobe,runner,voice_mode,sub_lang,sub_mode,qual
         # Controlled simple relative name avoids Windows drive colon/filter escaping.
         shutil.copyfile(side,root/'burn.srt')
         font="Microsoft JhengHei" if sub_lang in ("Chinese","Bilingual") else "Arial"
-        vf.append(f"subtitles=burn.srt:force_style='FontName={font},FontSize=18,Outline=2,MarginV=14'")
+        vf.append(f"subtitles=burn.srt:force_style='FontName={font},FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=14'")
     transcode=bool(vf or info['codec']!='h264')
     if vf:args+=['-vf',','.join(vf)]
     if transcode:args+=['-c:v','libx264','-crf',str(25 if quality=='Compact' else 21),'-preset','fast','-pix_fmt','yuv420p']

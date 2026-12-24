@@ -192,8 +192,13 @@ class Project:
         write_json(self.root/'project.json',self.data)
     def source(self):
         p=Path(self.data['source'])
-        if not p.is_file() or sha(p)!=self.data['source_hash']: raise ToolError('Source is missing or changed. Create a new project.')
+        if not p.is_file() or sha(p)!=self.data['source_hash']: raise ToolError('Source is missing or changed. Use Relink Source for an identical file.')
         return p
+    def relink_source(self,path):
+        path=Path(path).resolve()
+        if not path.is_file() or sha(path)!=self.data['source_hash']:
+            raise ToolError('Replacement source does not match original SHA-256.')
+        self.data['source']=str(path);self.save();self.event('SOURCE','RELINKED','SHA-256 matched')
     def approve(self,key):
         validate(self.data[key],self.duration)
         if key=='blocks' and any('[TRANSLATE]' in c['text'] for c in self.data[key]):raise ToolError('English translation is incomplete.')

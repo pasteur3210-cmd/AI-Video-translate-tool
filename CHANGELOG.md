@@ -1,4 +1,10 @@
 # Changelog
+## 1.0.0-rc5 (2026-12-24)
+- Direct Windows SAPI COM via pinned pywin32, remove PowerShell script; Test Voice, Zira priority; frozen self-test checks COM and renders a short sample if a female voice is present.
+- Unicode Whisper input/model/executable/output staging with cleanup; UTF-8/BOM/Windows ANSI/OEM log decoding, manual environment summary.
+- Work-area bounded dialogs, fixed action footer, scrollbar, direct text/metadata edit, literal find/replace, Previous/Next, Chinese segment preview and corrected-only import.
+- RC4 schema preserved; SHA-256 verified source relink, contrast style for burned subtitles.
+- Real backup/video regression and original media export technical validation; Windows SAPI, real Whisper and DPI remain UAT gates.
 ## 1.0.0-rc4 (2026-12-24)
 - Correct Windows filesystem identity assertions: 8.3 alias RUNNER~1 vs runneradmin no longer produces false failure; use Path.samefile on existing binary/model and CRT selections.
 - Add regression of alternate path spelling and unrelated file with identical bytes (must still fail). Keep integrity, no-PATH and model-corruption checks unchanged; correct stale error text.
