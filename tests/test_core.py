@@ -25,7 +25,7 @@ class CoreTests(unittest.TestCase):
     def test_tsv(self):
         f=self.root/'test.tsv';atomic(f,'0.100\t1.000\tFQC test\n');self.assertEqual(read_timed(f,'B')[0],self.cues()[0])
     def test_profile_isolation(self):
-        a=self.project();b=self.project('GRG-4361u');self.assertNotEqual(a.root,b.root);self.assertFalse(any(x['en']=='OPH-4941' for x in b.data['glossary']))
+        a=self.project();b=self.project('GRG-4361u');self.assertFalse(a.root.samefile(b.root));self.assertFalse(any(x['en']=='OPH-4941' for x in b.data['glossary']))
     def test_invalidation_and_reopen(self):
         p=self.project();p.set_track('blocks',self.cues());p.approve('blocks');self.assertTrue(p.approved('blocks'))
         subs=make_subtitles(p.data['blocks']);p.set_track('en_sub',subs);p.approve('en_sub')

@@ -89,7 +89,9 @@ class RC5Tests(unittest.TestCase):
                     raise ToolError('test failure')
             with patch('atvt.media.ascii_work_root',return_value=root):
                 with self.assertRaises(ToolError):whisper_run(exe,model,audio,src/'out',6,Fake())
-            self.assertEqual(list(root.iterdir()),[src])
+            remaining=list(root.iterdir())
+            self.assertEqual(len(remaining),1)
+            self.assertTrue(remaining[0].samefile(src))
     def test_no_empty_or_identical_replace(self):
         rows=[{'id':'C001','text':'AA AA'}]
         with self.assertRaises(ValueError):literal_replace(rows,'','x')
@@ -116,9 +118,27 @@ class RC5Tests(unittest.TestCase):
             self.assertEqual(p.data['raw'],rows);self.assertFalse(p.approved('zh'))
             self.assertEqual(p.data['zh'][0]['text'],'正字')
             other=root/'copy.mp4';other.write_bytes(source.read_bytes());p.relink_source(other)
-            self.assertEqual(p.source(),other)
+            self.assertTrue(p.source().samefile(other), 'Relink must refer to the selected file, regardless of 8.3 alias spelling')
+            self.assertFalse(p.source().samefile(source), 'Identical bytes are not sufficient to assert file identity')
+            self.assertEqual(sha(p.source()),sha(source))
+            q=Project.open(p.root/'project.json')
+            self.assertTrue(q.source().samefile(other))
+            wrong=root/'wrong.mp4';wrong.write_bytes(b'not identical')
+            with self.assertRaises(ToolError):p.relink_source(wrong)
+            self.assertTrue(p.source().samefile(other))
             other.write_bytes(b'not identical')
-            with self.assertRaises(ToolError):p.relink_source(other)
+            with self.assertRaises(ToolError):p.source()
+    def test_file_identity_alternate_spelling_and_wrong_target(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);child=root/'nested';child.mkdir()
+            selected=root/'selected.mp4';same_bytes=root/'unrelated.mp4'
+            selected.write_bytes(b'fixture');same_bytes.write_bytes(b'fixture')
+            alternate=child/'..'/'selected.mp4'
+            self.assertNotEqual(alternate,selected)
+            self.assertTrue(alternate.samefile(selected.resolve()))
+            self.assertTrue(selected.samefile(selected.resolve()))
+            self.assertFalse(alternate.samefile(same_bytes))
+            self.assertEqual(sha(alternate),sha(same_bytes))
     @unittest.skipUnless(os.name=='nt','Windows COM unavailable on test host')
     def test_windows_sapi_native_enumeration(self):
         self.assertIsInstance(sapi.sapi_list(Runner()),list)

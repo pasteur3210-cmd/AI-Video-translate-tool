@@ -1,4 +1,4 @@
-# Windows 11 實機試驗清單（RC5 Windows 實機 PENDING）
+# Windows 11 實機試驗清單（RC6 Windows 實機 PENDING）
 1. GitHub Actions Windows Build 成功，下載整個 onedir artifact；無 Python 的 Windows 11 英文系統開啟 EXE。
 2. 操作端確認未預裝 Python/FFmpeg/Whisper；四個 override 欄留空，自動 Check Dependencies。檢查工具/模型完整性、無 PATH fallback；另測缺模型、缺 DLL、修改模型、Voice 缺失（不可靜默改男聲）、讀寫權限、低空間與取消。断網重啟後應可進行本機流程。
 3. OPH-4941 236.24s 原始 MP4：本機 Whisper 中文、原稿校訂、詞庫 SN/MAC/BMSID/RMDU/PSE、英文稿核准。

@@ -10,7 +10,7 @@ def main():
     ap.add_argument('--ffmpeg',default=shutil.which('ffmpeg'));ap.add_argument('--ffprobe',default=shutil.which('ffprobe'))
     a=ap.parse_args()
     before=sha(a.backup)
-    with tempfile.TemporaryDirectory(prefix='atvt_rc5_uat_') as d:
+    with tempfile.TemporaryDirectory(prefix='atvt_rc6_uat_') as d:
         root=Path(d);r=Runner()
         with zipfile.ZipFile(a.backup) as z:
             assert z.testzip() is None
@@ -27,7 +27,7 @@ def main():
         assert [len(p.data[k]) for k in ('raw','zh','blocks')]==[37,37,37]
         print('PASS RC4 project opened: 37 raw, 37 corrected, 37 English; Chinese approved, English draft preserved.',flush=True)
         assert sha(a.source)==p.data['source_hash']
-        p.relink_source(a.source);assert p.source()==a.source.resolve()
+        p.relink_source(a.source);assert p.source().samefile(a.source)
         p=Project.open(file)
         for k in ('raw','zh','blocks','approved','glossary'):assert p.data[k]==original[k]
         assert p.approved('zh');print('PASS source SHA-256 and relink / reopen; texts, IDs, timestamps, approvals, glossary unchanged.',flush=True)

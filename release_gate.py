@@ -16,7 +16,7 @@ def main():
         if not re.fullmatch('[a-f0-9]{64}',lock[k]['sha256']) or not lock[k]['url'].startswith('https://'):
             raise RuntimeError('Invalid dependency lock: '+k)
     workflow=(ROOT/'.github/workflows/windows-build.yml').read_text()
-    for x in ('AITrainingVideoTool_V1.0_RC5_Windows','prepare_dependencies.py','--vs-installation','Preflight dependency discovery regression','verify_bundle.py','release_gate.py --dist dist'):
+    for x in ('AITrainingVideoTool_V1.0_RC6_Windows','prepare_dependencies.py','--vs-installation','Preflight dependency discovery regression','Preflight source identity and COM regression','verify_bundle.py','release_gate.py --dist dist'):
         if x not in workflow:raise RuntimeError('Deployment workflow gate missing: '+x)
     if (ROOT/'scripts/speech_bridge.ps1').exists():raise RuntimeError('Obsolete PowerShell speech script must not ship.')
     if 'pywin32==308' not in (ROOT/'requirements.txt').read_text():raise RuntimeError('Pinned COM runtime absent.')

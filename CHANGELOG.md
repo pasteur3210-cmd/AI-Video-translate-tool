@@ -1,4 +1,7 @@
 # Changelog
+## 1.0.0-rc6 (2026-12-24)
+- Fix Windows test path identity: short 8.3 and resolved long alias denote the same file. Use samefile, explicitly reject a different file with identical bytes, and verify relink/reopen/hash failure. Audit directory versus path equality in regression tests and private fixture script.
+- Add early source identity and COM regression step before offline dependencies download. RC5 runtime functionality and locks remain unchanged; Windows actual RC6 CI remains pending.
 ## 1.0.0-rc5 (2026-12-24)
 - Direct Windows SAPI COM via pinned pywin32, remove PowerShell script; Test Voice, Zira priority; frozen self-test checks COM and renders a short sample if a female voice is present.
 - Unicode Whisper input/model/executable/output staging with cleanup; UTF-8/BOM/Windows ANSI/OEM log decoding, manual environment summary.
