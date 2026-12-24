@@ -1,9 +1,9 @@
-import unittest,tempfile,shutil,wave,time,threading,sys
+import unittest,tempfile,shutil,wave,time,threading,sys,os
 from pathlib import Path
 from atvt.core import *
 from atvt.media import *
 from atvt.voice import *
-FF=shutil.which('ffmpeg'); FP=shutil.which('ffprobe')
+FF=os.environ.get('ATVT_TEST_FFMPEG') or shutil.which('ffmpeg'); FP=os.environ.get('ATVT_TEST_FFPROBE') or shutil.which('ffprobe')
 @unittest.skipUnless(FF and FP,'FFmpeg/ffprobe unavailable')
 class MediaTests(unittest.TestCase):
     def setUp(self):

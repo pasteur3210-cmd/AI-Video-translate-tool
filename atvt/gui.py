@@ -9,6 +9,7 @@ from .core import *
 from .media import *
 from .voice import *
 from .translation import approved_api
+from .dependencies import Dependencies, environment_check, choose_voice
 
 CONFIG=Path(os.environ.get('LOCALAPPDATA',str(Path.home()))) / 'AITrainingVideoTool' / 'settings.json'
 def open_local(path):
@@ -23,8 +24,9 @@ class App:
         self.project=None;self.lock=None;self.running=False;self.runner=None;self.events=queue.Queue();self.controls=[]
         try:self.config=read_json(CONFIG) if CONFIG.is_file() else {}
         except (OSError,ValueError):self.config={}
-        self.vars={}
-        self.status=tk.StringVar(value='Create or open a project to begin.')
+        self.vars={};self.deploy=Dependencies();self.voice_info={}
+        self.status=tk.StringVar(value='Checking deployed tools...')
+        self.environment_status=tk.StringVar(value='Environment: CHECKING')
         self.header=tk.StringVar(value='No project loaded')
         self.quick=tk.StringVar(value='Quick')
         self.style=ttk.Style(); self.style.configure('TNotebook.Tab',padding=(14,8),font=('Segoe UI',10,'bold'))
@@ -36,7 +38,7 @@ class App:
         bar=ttk.Frame(self.root,padding=(14,0));bar.pack(fill='x')
         ttk.Label(bar,text='Mode').pack(side='left');ttk.Combobox(bar,textvariable=self.quick,values=['Quick','Advanced'],state='readonly',width=12).pack(side='left',padx=8)
         self.btn(bar,'Run Next Stage',self.run_next);self.btn(bar,'Save Project',self.save)
-        ttk.Label(bar,text='Offline by default  •  No automatic cloud calls',foreground='#176b46').pack(side='right')
+        ttk.Label(bar,textvariable=self.environment_status,foreground='#176b46').pack(side='right')
         self.tabs=ttk.Notebook(self.root);self.tabs.pack(fill='both',expand=True,padx=12,pady=10)
         self.pages={}
         for name in ['Project','Transcribe','Review','Translation','Narration','Timeline','Export & QA','Settings & Logs']:
@@ -53,6 +55,7 @@ class App:
         self.progress=ttk.Progressbar(bottom,mode='indeterminate',length=150);self.progress.pack(side='right',padx=8)
         ttk.Label(bottom,textvariable=self.status,wraplength=820).pack(side='left',fill='x',expand=True)
         self.root.after(100,self.poll)
+        self.root.after(250,self.initial_check)
     def run(self):self.root.mainloop()
     def v(self,k,default=''):
         if k not in self.vars:self.vars[k]=tk.StringVar(value=str(self.config.get(k,default)))
@@ -84,14 +87,12 @@ class App:
     def settings(self):
         return {k:self.v(k).get().strip() for k in ['ffmpeg','ffprobe','whisper','model_path','threads','endpoint','api_model']}
     def tools(self,asr=False):
-        s=self.settings();a=executable(s['ffmpeg'],'ffmpeg');b=executable(s['ffprobe'],'ffprobe')
-        if asr:return a,b,executable(s['whisper'],'whisper-cli'),s['model_path'],int(s['threads'])
-        return a,b
+        return self.deploy.media(self.settings(),asr)
     def start(self,label,fn,done=None):
         if self.running:raise ToolError('A job is already running.')
         self.running=True;self.status.set(label);self.progress.start(12);self.cancel_btn.configure(state='normal')
         for b in self.controls:b.configure(state='disabled')
-        log=self.project.root/'logs'/'debug.log' if self.project else None
+        log=self.project.root/'logs'/'debug.log' if self.project else CONFIG.parent/'logs'/'startup_debug.log'
         self.runner=Runner(log,lambda m:self.events.put(('progress',m)))
         project=self.project
         def worker():
@@ -113,7 +114,9 @@ class App:
                 if kind=='progress':self.status.set(payload);continue
                 self.running=False;self.progress.stop();self.cancel_btn.configure(state='disabled')
                 for b in self.controls:b.configure(state='normal')
-                if kind=='error':self.refresh();self.status.set(payload);messagebox.showerror(APP_NAME,payload)
+                if kind=='error':
+                    if self.environment_status.get()=='Environment: CHECKING':self.environment_status.set('Environment: CHECK FAILED')
+                    self.refresh();self.status.set(payload);messagebox.showerror(APP_NAME,payload)
                 else:
                     label,done,result=payload
                     try:
@@ -170,7 +173,7 @@ class App:
         f=self.pages['Transcribe'];self.note(f,'Local Whisper Chinese recognition. Use an existing SRT or TSV instead if transcription is already available.')
         self.line(f,'Audio track index (0-based)','audio_index','0')
         r=self.strip(f);self.btn(r,'Extract Chinese WAV',self.extract_only);self.btn(r,'Start Local Whisper',self.asr);self.btn(r,'Import Chinese SRT / TSV',self.import_chinese)
-        self.note(f,'Configure whisper-cli.exe, the multilingual model and FFmpeg in Settings & Logs.')
+        self.note(f,'Bundled Whisper, multilingual model and FFmpeg are detected automatically. See Settings & Logs for diagnostics.')
         self.tree(f,'raw')
     def extract_only(self):
         p=self.require();ff,_=self.tools();a=int(self.v('audio_index').get());self.start('Extract WAV',lambda r:extract(p,ff,r,a))
@@ -307,22 +310,32 @@ class App:
         self.start('Authorized AI translation',job,self.apply_response)
     def build_voice(self):
         f=self.pages['Narration'];self.note(f,'Narration blocks are independent of short subtitle cues. Use actual installed US English voice. Higher speed needs listening review.')
-        self.voice_combo=self.line(f,'Voice','voice','Microsoft Zira Desktop',choices=['Microsoft Zira Desktop','Microsoft David Desktop'])
+        self.voice_combo=self.line(f,'Voice','voice','Microsoft Zira Desktop',choices=['Microsoft Zira Desktop'])
         self.line(f,'Maximum SAPI rate','maxrate','4',choices=['0','1','2','3','4','5','6','7','8','9','10']);self.line(f,'Maximum tempo multiplier','maxtempo','1.15',choices=['1.00','1.05','1.10','1.15'])
         r=self.strip(f);self.btn(r,'Check Installed Voices',self.check_voices);self.btn(r,'Generate / Fit All',self.generate);self.btn(r,'Import Existing English WAV',self.import_audio);self.btn(r,'Listen Master',lambda:open_local(verify_master(self.require(),False)));self.btn(r,'Approve Voice',self.approve_voice)
         self.voice_label=tk.StringVar();ttk.Label(f,textvariable=self.voice_label,wraplength=1000).pack(anchor='w',pady=10)
         self.note(f,'All blocks are checked. Failed timing is listed in voice_timing.csv; edit the narration and retry. Unchanged segments are reused from cache. No clipped speech.')
         self.btn(self.strip(f),'Open Timing Report',lambda:open_local(self.require().root/'05_voice'/'voice_timing.csv'))
+    def apply_voices(self,voices):
+        self.voice_info={x['name']:x for x in voices if x.get('culture')=='en-US'}
+        self.voice_combo.configure(values=list(self.voice_info))
+        current=self.v('voice').get()
+        choice=choose_voice(voices,current)
+        # Never silently select a male voice. Explicit alternatives remain selectable.
+        self.v('voice').set(choice)
+        return choice
     def check_voices(self):
         def done(v):
-            names=[x['name'] for x in v if x['culture']=='en-US']
-            self.voice_combo.configure(values=names)
-            if not names:messagebox.showwarning(APP_NAME,'No enabled en-US System.Speech voice installed.')
-            elif self.v('voice').get() not in names:self.v('voice').set(names[0])
+            if not self.apply_voices(v):
+                messagebox.showwarning(APP_NAME,'No enabled en-US female System.Speech voice. Install an approved English speech pack or explicitly choose another available voice.')
         self.start('Enumerate Windows voices',sapi_list,done)
     def generate(self):
         p=self.require();ff,_=self.tools();voice=self.v('voice').get();r=int(self.v('maxrate').get());tempo=float(self.v('maxtempo').get())
         if any('[TRANSLATE]' in b['text'] for b in p.data['blocks']):raise ToolError('Finish English translation first.')
+        if not voice:raise ToolError('No voice selected. Check Installed Voices and select an available English voice.')
+        if voice not in self.voice_info:raise ToolError('Check Installed Voices before generating narration.')
+        gender=self.voice_info[voice].get('gender','').lower()
+        if gender!='female' and not messagebox.askyesno(APP_NAME,'Selected voice is not female. Explicitly use this voice instead?'):return
         if r>4 and not messagebox.askyesno(APP_NAME,'Fast speech may reduce clarity. Explicitly allow rates >4 and review every affected segment?'):return
         self.start('Voice generation',lambda run:build_master(p,voice,ff,run,maxrate=r,maxtempo=tempo))
     def import_audio(self):
@@ -379,31 +392,36 @@ class App:
         if messagebox.askyesno(APP_NAME,'Confirm full playback, exact technical meaning, voice sync, subtitle visibility/selection, and picture legibility. Mark this exported file as manually approved?'):
             e['status']='MANUAL APPROVED';e['approved_at']=now();p.save();write_json(Path(e['path']).parent/'manual_approval.json',e);self.refresh()
     def build_settings(self):
-        f=self.pages['Settings & Logs'];self.note(f,'Set paths to existing local tools. No automatic downloads. Windows speech is supplied by the OS. API is optional and disabled by default.')
-        self.line(f,'FFmpeg executable','ffmpeg',browse='file');self.line(f,'FFprobe executable','ffprobe',browse='file');self.line(f,'Whisper CLI','whisper',browse='file');self.line(f,'Whisper model (.bin)','model_path',browse='file');self.line(f,'CPU threads','threads','6')
+        f=self.pages['Settings & Logs'];self.note(f,'Blank paths = bundled tools and model (recommended). No runtime downloads or PATH fallback. Keep the entire Windows artifact together. Optional explicit overrides are for approved tools only.')
+        self.line(f,'FFmpeg override','ffmpeg',browse='file');self.line(f,'FFprobe override','ffprobe',browse='file');self.line(f,'Whisper CLI override','whisper',browse='file');self.line(f,'Model override (.bin)','model_path',browse='file');self.line(f,'CPU threads','threads','6')
         self.line(f,'Approved API endpoint','endpoint');self.line(f,'API model','api_model')
         self.note(f,'API key must be set as ATVT_API_KEY environment variable before launch. No key is saved.')
-        r=self.strip(f);self.btn(r,'Save Settings',self.save_settings);self.btn(r,'Check Dependencies',self.deps);self.btn(r,'Open Execution Log',lambda:open_local(self.require().root/'logs'/'execution.jsonl'));self.btn(r,'Open Debug Log',lambda:open_local(self.require().root/'logs'/'debug.log'))
-        self.dep_label=tk.StringVar();ttk.Label(f,textvariable=self.dep_label,wraplength=1000,justify='left').pack(anchor='w',pady=8)
+        r=self.strip(f);self.btn(r,'Use Bundled Defaults',self.restore_bundle);self.btn(r,'Save Settings',self.save_settings);self.btn(r,'Check Dependencies',self.deps)
+        r=self.strip(f);self.btn(r,'Open Environment Logs',lambda:open_local(CONFIG.parent/'logs'));self.btn(r,'Open Execution Log',lambda:open_local(self.require().root/'logs'/'execution.jsonl'));self.btn(r,'Open Debug Log',lambda:open_local(self.require().root/'logs'/'debug.log'))
+        self.dep_label=tk.StringVar(value='Waiting for environment check...');ttk.Label(f,textvariable=self.dep_label,wraplength=1000,justify='left').pack(anchor='w',pady=8)
     def save_settings(self):
         write_json(CONFIG,self.settings());self.status.set('Settings saved (no API credentials).')
-    def deps(self):
-        s=self.settings()
+    def restore_bundle(self):
+        for k in ('ffmpeg','ffprobe','whisper','model_path'):self.v(k).set('')
+        self.save_settings();self.deps()
+    def initial_check(self):
+        if self.running:self.root.after(250,self.initial_check);return
+        self.deps(initial=True)
+    def deps(self,initial=False):
+        s=self.settings();folder=self.v('parent').get()
+        self.environment_status.set('Environment: CHECKING')
         def job(r):
-            result=[]
-            for field,name in [('ffmpeg','ffmpeg'),('ffprobe','ffprobe'),('whisper','whisper-cli')]:
-                try:
-                    x=executable(s[field],name);out=r.run([x,'-version' if field!='whisper' else '-h']);result.append(name+': available')
-                    if field=='ffmpeg':
-                        enc=r.run([x,'-hide_banner','-encoders']);fil=r.run([x,'-hide_banner','-filters'])
-                        missing=[x for x in ['libx264','aac','mov_text','libmp3lame'] if x not in enc]+[x for x in ['subtitles','atempo'] if x not in fil]
-                        if missing:result.append('Missing capabilities: '+', '.join(missing))
-                except Exception as e:result.append(name+': '+str(e))
-            result.append('Whisper model: '+('found' if Path(s['model_path']).is_file() else 'missing'))
-            try:result.append('Enabled voices: '+', '.join(x['name'] for x in sapi_list(r)))
-            except Exception as e:result.append(str(e))
-            return '\n'.join(result)
-        self.start('Dependency check',job,lambda x:self.dep_label.set(x))
+            rows,voices=environment_check(self.deploy,s,folder,r,sapi_list)
+            write_json(CONFIG.parent/'logs'/'environment_check.json',{'version':VERSION,'time':now(),'results':rows})
+            return rows,voices
+        def done(result):
+            rows,voices=result
+            self.apply_voices(voices)
+            blocked=[x for x in rows if x['status']!='READY']
+            self.dep_label.set('\n'.join(f"{x['item']}: {x['status']} | {x['detail']}" for x in rows))
+            self.environment_status.set(f'Environment: {len(blocked)} BLOCKED' if blocked else 'Environment: READY')
+            if initial and blocked:self.select('Settings & Logs')
+        self.start('Dependency check',job,done)
     def select(self,name):self.tabs.select(self.page_outer[name])
     def run_next(self):
         p=self.require();d=p.data

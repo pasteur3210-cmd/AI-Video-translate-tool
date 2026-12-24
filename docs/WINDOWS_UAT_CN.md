@@ -1,6 +1,6 @@
 # Windows 11 實機試驗清單（全部 PENDING）
 1. GitHub Actions Windows Build 成功，下載整個 onedir artifact；無 Python 的 Windows 11 英文系統開啟 EXE。
-2. Settings & Logs 路徑依本機 SOP 設定，Check Dependencies；測試不存在模型、Voice 缺失、讀寫權限與取消。
+2. 操作端確認未預裝 Python/FFmpeg/Whisper；四個 override 欄留空，自動 Check Dependencies。檢查工具/模型完整性、無 PATH fallback；另測缺模型、缺 DLL、修改模型、Voice 缺失（不可靜默改男聲）、讀寫權限、低空間與取消。断網重啟後應可進行本機流程。
 3. OPH-4941 236.24s 原始 MP4：本機 Whisper 中文、原稿校訂、詞庫 SN/MAC/BMSID/RMDU/PSE、英文稿核准。
 4. OPH 16 段英文旁白與 33 段字幕各自匯入；檢查 mapping，確認只改字幕不重配音。使用 David/Zira 實際生成全部英文段落；超時刻意測試，檢查 CSV 與 no truncation。聆聽每段。
 5. 三種字幕模式、三種畫質選項、中文原聲＋中文/英文/雙語、英文女聲/男聲。檢查 VLC/PotPlayer 可開關及永久字幕可見；尤其 CJK 字型。確認畫面細字清楚、技術內容正確。

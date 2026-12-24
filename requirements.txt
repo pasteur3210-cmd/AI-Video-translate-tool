@@ -1,1 +1,1 @@
-# Standard library only at runtime. Windows PowerShell, SAPI, FFmpeg and Whisper are external.
+# Standard library runtime; FFmpeg/FFprobe, Whisper CPU and model are bundled by Windows build; Windows SAPI and PowerShell are OS-provided.

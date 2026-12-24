@@ -32,12 +32,6 @@ class Runner:
         if p.returncode: raise ToolError(f'{Path(args[0]).name} failed ({p.returncode}): '+err.decode('utf-8',errors='replace')[-1500:])
         self.check()
         return out.decode('utf-8',errors='replace')
-def executable(path,name):
-    p=Path(path) if path else None
-    if p and p.is_file(): return str(p.resolve())
-    fallback=shutil.which(name)
-    if fallback and not path:return fallback
-    raise ToolError('Dependency not found: '+name+'; set path in Settings.')
 def probe(path,ffprobe,runner):
     j=json.loads(runner.run([ffprobe,'-v','error','-show_streams','-show_format','-of','json',str(path)]))
     vs=[v for v in j['streams'] if v['codec_type']=='video' and not v.get('disposition',{}).get('attached_pic')]
@@ -70,7 +64,7 @@ def transcribe(project,ffmpeg,whisper,model,threads,runner,audio_index=0):
     if not 1<=int(threads)<=64:raise ToolError('CPU threads must be 1-64.')
     out=project.root/'02_asr'/('run_'+uuid.uuid4().hex[:8])
     runner.notify('Recognizing Chinese locally (duration varies)...')
-    runner.run([whisper,'-m',Path(model).resolve(),'-f',audio,'-l','zh','-t',str(threads),'-ng','-otxt','-osrt','-of',out])
+    runner.run([whisper,'-m',Path(model).resolve(),'-f',audio,'-l','zh','-t',str(threads),'-ng','-otxt','-osrt','-of',out],cwd=Path(whisper).resolve().parent)
     f=out.with_suffix('.srt')
     if not f.is_file():raise ToolError('Whisper did not return subtitle output.')
     raw=parse_srt(f,'C')
