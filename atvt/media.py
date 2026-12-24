@@ -1,0 +1,176 @@
+"""External process runner, probe, ASR and export; no network."""
+from __future__ import annotations
+import json, os, subprocess, time, threading, queue, uuid, shutil, wave
+from pathlib import Path
+from .core import *
+class Cancelled(ToolError): pass
+class Runner:
+    def __init__(self,log=None,notify=lambda msg:None):
+        self.cancel=threading.Event(); self.log=Path(log) if log else None; self.notify=notify
+    def check(self):
+        if self.cancel.is_set(): raise Cancelled('Job cancelled.')
+    def run(self,args,cwd=None):
+        self.check(); args=[str(x) for x in args]
+        kwargs={'creationflags':subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True}
+        try:p=subprocess.Popen(args,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,**kwargs)
+        except OSError as e: raise ToolError('Cannot launch dependency: '+str(e))
+        while True:
+            try: out,err=p.communicate(timeout=.25); break
+            except subprocess.TimeoutExpired:
+                if self.cancel.is_set():
+                    if os.name=='nt': subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
+                    else:
+                        import signal
+                        try:os.killpg(p.pid,signal.SIGTERM)
+                        except ProcessLookupError:pass
+                    try:p.communicate(timeout=3)
+                    except subprocess.TimeoutExpired:p.kill();p.communicate()
+                    raise Cancelled('Job cancelled.')
+        if self.log:
+            self.log.parent.mkdir(parents=True,exist_ok=True)
+            with self.log.open('a',encoding='utf-8') as f: f.write(f'\n[{now()}] {Path(args[0]).name} exit={p.returncode}\n'+err.decode('utf-8',errors='replace')[-16000:]+'\n')
+        if p.returncode: raise ToolError(f'{Path(args[0]).name} failed ({p.returncode}): '+err.decode('utf-8',errors='replace')[-1500:])
+        self.check()
+        return out.decode('utf-8',errors='replace')
+def executable(path,name):
+    p=Path(path) if path else None
+    if p and p.is_file(): return str(p.resolve())
+    fallback=shutil.which(name)
+    if fallback and not path:return fallback
+    raise ToolError('Dependency not found: '+name+'; set path in Settings.')
+def probe(path,ffprobe,runner):
+    j=json.loads(runner.run([ffprobe,'-v','error','-show_streams','-show_format','-of','json',str(path)]))
+    vs=[v for v in j['streams'] if v['codec_type']=='video' and not v.get('disposition',{}).get('attached_pic')]
+    if not vs: raise ToolError('No video stream.')
+    v=vs[0]; aud=[a for a in j['streams'] if a['codec_type']=='audio']
+    try:
+        start=float(v.get('start_time',0)); d=float(v.get('duration') or j['format']['duration'])
+        if d<=0 or d>10800: raise ValueError()
+    except (ValueError,KeyError,TypeError):raise ToolError('Unknown/invalid video duration; supported maximum 3 h.')
+    return dict(duration_ms=round(d*1000),duration_seconds=d,start_seconds=start,video_index=v['index'],width=v['width'],height=v['height'],codec=v['codec_name'],fps=v.get('avg_frame_rate','0/0'),audio=[{'index':a['index'],'start_seconds':float(a.get('start_time',0)), 'codec':a['codec_name']} for a in aud],streams=j['streams'],format=j['format'])
+def extract(project,ffmpeg,runner,audio_index=0):
+    source=project.source(); a=project.data['media']['audio']
+    if not a or not 0<=audio_index<len(a):raise ToolError('No selected audio stream. Import a transcript instead.')
+    dest=project.root/'01_extract/zh_input.wav'; temp=dest.with_suffix('.partial.wav')
+    off=a[audio_index]['start_seconds']-project.data['media']['start_seconds']
+    filt='aresample=16000'
+    if off>0:filt+=f',adelay={round(off*1000)}:all=1'
+    if off<0:filt+=f',atrim=start={-off:.6f},asetpts=PTS-STARTPTS'
+    filt+=',apad'
+    try:
+        runner.run([ffmpeg,'-nostdin','-y','-v','error','-i',source,'-map',f"0:{a[audio_index]['index']}",'-vn','-af',filt,'-ac','1','-ar','16000','-c:a','pcm_s16le','-t',str(project.duration/1000),temp])
+        with wave.open(str(temp),'rb') as w:
+            if w.getnframes()==0 or w.getframerate()!=16000 or w.getnchannels()!=1:raise ToolError('Extraction produced invalid audio.')
+        os.replace(temp,dest)
+        return dest
+    finally:temp.unlink(missing_ok=True)
+def transcribe(project,ffmpeg,whisper,model,threads,runner,audio_index=0):
+    audio=extract(project,ffmpeg,runner,audio_index)
+    if not Path(model).is_file():raise ToolError('Whisper multilingual model not found.')
+    if not 1<=int(threads)<=64:raise ToolError('CPU threads must be 1-64.')
+    out=project.root/'02_asr'/('run_'+uuid.uuid4().hex[:8])
+    runner.notify('Recognizing Chinese locally (duration varies)...')
+    runner.run([whisper,'-m',Path(model).resolve(),'-f',audio,'-l','zh','-t',str(threads),'-ng','-otxt','-osrt','-of',out])
+    f=out.with_suffix('.srt')
+    if not f.is_file():raise ToolError('Whisper did not return subtitle output.')
+    raw=parse_srt(f,'C')
+    # Clamp only minor model boundary rounding; reject actual out-of-range/overlap.
+    for cue in raw:
+        if project.duration<cue['end_ms']<=project.duration+100:cue['end_ms']=project.duration
+    validate(raw,project.duration)
+    project.set_track('raw',raw);project.set_track('zh',[dict(c) for c in raw])
+    project.event('ASR','REVIEW',str(len(raw))+' cues')
+    return raw
+def export_video(project,ffmpeg,ffprobe,runner,voice_mode,sub_lang,sub_mode,quality):
+    source=project.source(); data=project.data; info=data['media']
+    if voice_mode not in ('English','Original Chinese') or sub_mode not in ('Switchable','Burn-in','Sidecar only') or sub_lang not in ('English','Chinese','Bilingual','None') or quality not in ('Preserve','Balanced','Compact'):raise ToolError('Invalid export options.')
+    if abs(info['start_seconds'])>.05:raise ToolError('Nonzero video start time is unsupported in this RC. Normalize source first.')
+    cues=[]
+    key={'English':'en_sub','Chinese':'zh','Bilingual':'bi_sub'}.get(sub_lang)
+    if key:
+        if not project.approved(key):raise ToolError('Approve selected subtitle track first.')
+        cues=validate(data[key],project.duration)
+    if voice_mode=='English':
+        from .voice import verify_master
+        audio=verify_master(project)
+    else:
+        if not info['audio']:raise ToolError('Source has no audio.')
+        audio=None
+        if abs(info['audio'][0]['start_seconds']-info['start_seconds'])>.05:raise ToolError('Nonzero original audio offset requires normalization first.')
+    root=project.root/'07_export'/('Run_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6]);root.mkdir()
+    base='Training_'+('EN' if audio else 'ZH')+'_'+sub_lang+'_'+sub_mode.replace(' ','_')+'_'+quality
+    side=root/(base+'.srt'); out=root/(base+'.mp4'); temp=root/'output.partial.mp4'
+    if cues:atomic(side,srt(cues))
+    args=[ffmpeg,'-nostdin','-y','-v','error','-i',source]
+    if audio:args+=['-i',audio]
+    soft=bool(cues and sub_mode=='Switchable'); burn=bool(cues and sub_mode=='Burn-in')
+    if soft:args+=['-i',side]
+    args+=['-map',f"0:{info['video_index']}",'-map','1:a:0' if audio else f"0:{info['audio'][0]['index']}"]
+    if soft:args+=['-map',f"{2 if audio else 1}:s:0"]
+    vf=[]
+    if quality!='Preserve':
+        lim=1080 if quality=='Balanced' else 720
+        vf.append(f"scale=-2:'min(ih,{lim})'")
+    if burn:
+        # Controlled simple relative name avoids Windows drive colon/filter escaping.
+        shutil.copyfile(side,root/'burn.srt')
+        font="Microsoft JhengHei" if sub_lang in ("Chinese","Bilingual") else "Arial"
+        vf.append(f"subtitles=burn.srt:force_style='FontName={font},FontSize=18,Outline=2,MarginV=14'")
+    transcode=bool(vf or info['codec']!='h264')
+    if vf:args+=['-vf',','.join(vf)]
+    if transcode:args+=['-c:v','libx264','-crf',str(25 if quality=='Compact' else 21),'-preset','fast','-pix_fmt','yuv420p']
+    else:args+=['-c:v','copy']
+    if not audio:args+=['-af','apad']
+    args+=['-c:a','aac','-b:a','96k' if quality=='Compact' else '128k','-metadata:s:a:0','language='+('eng' if audio else 'zho')]
+    if soft:args+=['-c:s','mov_text','-metadata:s:s:0','language='+('zho' if sub_lang=='Chinese' else 'eng' if sub_lang=='English' else 'mul'),'-disposition:s:0','default']
+    args+=['-t',f"{info['duration_seconds']:.6f}",'-movflags','+faststart',temp]
+    if shutil.disk_usage(root).free < max(100*1024*1024,source.stat().st_size*2):raise ToolError('Insufficient output disk space.')
+    ospec={'voice':voice_mode,'subtitle_language':sub_lang,'subtitle_mode':sub_mode,'quality':quality}
+    try:
+        runner.notify('Rendering MP4...')
+        runner.run(args,cwd=root)
+        result=probe(temp,ffprobe,runner); st=result['streams']
+        if sum(s['codec_type']=='subtitle' for s in st)!=int(soft) or sum(s['codec_type']=='audio' for s in st)!=1:raise ToolError('Output stream verification failed.')
+        if abs(result['duration_ms']-project.duration)>100:raise ToolError('Output duration mismatch.')
+        audio_stream=next(s for s in st if s['codec_type']=='audio')
+        audio_duration=float(audio_stream.get('duration',0))
+        if abs(audio_duration-info['duration_seconds'])>.15:raise ToolError('Output audio duration mismatch.')
+        if quality=='Preserve' and (result['width'],result['height'])!=(info['width'],info['height']):raise ToolError('Preserve resolution mismatch.')
+        runner.notify('Verifying full audio/video decode...')
+        runner.run([ffmpeg,'-nostdin','-v','error','-xerror','-i',temp,'-map','0:v:0','-map','0:a:0','-f','null','-'])
+        if soft:
+            check=root/'verify.srt';runner.run([ffmpeg,'-nostdin','-y','-v','error','-i',temp,'-map','0:s:0',check])
+            got=parse_srt(check)
+            if len(got)!=len(cues) or any(plain(x['text'])!=plain(y['text']) or abs(x['start_ms']-y['start_ms'])>20 or abs(x['end_ms']-y['end_ms'])>20 for x,y in zip(got,cues)):raise ToolError('Embedded subtitles differ from approved track.')
+        if sha(source)!=data['source_hash']:raise ToolError('Source changed during export.')
+        os.replace(temp,out)
+        report=dict(status='TECHNICAL PASS - HUMAN REVIEW REQUIRED',options=ospec,source_sha256=data['source_hash'],output_sha256=sha(out),media=result,path=str(out),time=now())
+        write_json(root/'QA_report.json',report)
+        data['exports'].append(dict(path=str(out),status=report['status'],hash=report['output_sha256']))
+        project.save();project.event('EXPORT','TECHNICAL PASS',base);return out
+    except Exception as e:
+        write_json(root/'QA_report.json',dict(status='FAIL',reason=str(e),options=ospec));raise
+    finally:temp.unlink(missing_ok=True)
+
+def preview_range(project,ffmpeg,runner,start_ms,end_ms,english=False,subtitle_track=None):
+    src=project.source();a=max(0,start_ms-1000);b=min(project.duration,end_ms+1000)
+    if b<=a:raise ToolError('Invalid preview range.')
+    d=project.data; folder=project.root/'verification'/'previews';folder.mkdir(parents=True,exist_ok=True)
+    out=folder/('preview_'+uuid.uuid4().hex[:8]+'.mp4')
+    args=[ffmpeg,'-nostdin','-y','-v','error','-ss',str(a/1000),'-i',src]
+    if english:
+        from .voice import verify_master
+        audio=verify_master(project,False)
+        args+=['-ss',str(a/1000),'-i',audio]
+    clip=[]
+    if subtitle_track:
+        for c in d[subtitle_track]:
+            if c['end_ms']>a and c['start_ms']<b:clip.append(dict(c,start_ms=max(0,c['start_ms']-a),end_ms=min(b,c['end_ms'])-a))
+    if clip:
+        side=out.with_suffix('.srt');atomic(side,srt(clip));args+=['-i',side]
+    args+=['-map',f"0:{d['media']['video_index']}"]
+    if english:args+=['-map','1:a:0']
+    elif d['media']['audio']:args+=['-map',f"0:{d['media']['audio'][0]['index']}"]
+    if clip:args+=['-map',f"{2 if english else 1}:s:0",'-c:s','mov_text','-disposition:s:0','default']
+    args+=['-t',str((b-a)/1000),'-c:v','libx264','-preset','ultrafast','-crf','24','-pix_fmt','yuv420p','-c:a','aac',out]
+    runner.run(args);return out

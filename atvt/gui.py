@@ -1,0 +1,439 @@
+"""Tkinter English UI. Runtime operations are delegated to one background worker."""
+from __future__ import annotations
+import os,sys,threading,queue,subprocess,traceback,json
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk,filedialog,messagebox
+from . import APP_NAME,VERSION
+from .core import *
+from .media import *
+from .voice import *
+from .translation import approved_api
+
+CONFIG=Path(os.environ.get('LOCALAPPDATA',str(Path.home()))) / 'AITrainingVideoTool' / 'settings.json'
+def open_local(path):
+    path=str(Path(path).resolve())
+    if os.name=='nt':os.startfile(path)
+    elif sys.platform=='darwin':subprocess.Popen(['open',path])
+    else:subprocess.Popen(['xdg-open',path])
+class App:
+    def __init__(self):
+        self.root=tk.Tk();self.root.title(f'{APP_NAME} {VERSION}');self.root.geometry('1250x785');self.root.minsize(980,600)
+        self.root.protocol('WM_DELETE_WINDOW',self.close)
+        self.project=None;self.lock=None;self.running=False;self.runner=None;self.events=queue.Queue();self.controls=[]
+        try:self.config=read_json(CONFIG) if CONFIG.is_file() else {}
+        except (OSError,ValueError):self.config={}
+        self.vars={}
+        self.status=tk.StringVar(value='Create or open a project to begin.')
+        self.header=tk.StringVar(value='No project loaded')
+        self.quick=tk.StringVar(value='Quick')
+        self.style=ttk.Style(); self.style.configure('TNotebook.Tab',padding=(14,8),font=('Segoe UI',10,'bold'))
+        self.style.configure('TButton',padding=(8,5));self.style.configure('Treeview',rowheight=30)
+        self.style.configure('Header.TLabel',font=('Segoe UI',17,'bold'))
+        header=ttk.Frame(self.root,padding=(14,10));header.pack(fill='x')
+        ttk.Label(header,textvariable=self.header,style='Header.TLabel').pack(side='left')
+        self.btn(header,'Open Project',self.open_project,side='right');self.btn(header,'Open Folder',self.open_folder,side='right')
+        bar=ttk.Frame(self.root,padding=(14,0));bar.pack(fill='x')
+        ttk.Label(bar,text='Mode').pack(side='left');ttk.Combobox(bar,textvariable=self.quick,values=['Quick','Advanced'],state='readonly',width=12).pack(side='left',padx=8)
+        self.btn(bar,'Run Next Stage',self.run_next);self.btn(bar,'Save Project',self.save)
+        ttk.Label(bar,text='Offline by default  •  No automatic cloud calls',foreground='#176b46').pack(side='right')
+        self.tabs=ttk.Notebook(self.root);self.tabs.pack(fill='both',expand=True,padx=12,pady=10)
+        self.pages={}
+        for name in ['Project','Transcribe','Review','Translation','Narration','Timeline','Export & QA','Settings & Logs']:
+            outer=ttk.Frame(self.tabs);self.tabs.add(outer,text=name)
+            if name in ('Project','Narration','Export & QA','Settings & Logs'):
+                canvas=tk.Canvas(outer,highlightthickness=0);vert=ttk.Scrollbar(outer,orient='vertical',command=canvas.yview);canvas.configure(yscrollcommand=vert.set);vert.pack(side='right',fill='y');canvas.pack(fill='both',expand=True)
+                f=ttk.Frame(canvas,padding=12);wid=canvas.create_window((0,0),window=f,anchor='nw');f.bind('<Configure>',lambda e,c=canvas:c.configure(scrollregion=c.bbox('all')));canvas.bind('<Configure>',lambda e,c=canvas,w=wid:c.itemconfigure(w,width=e.width))
+            else:f=ttk.Frame(outer,padding=12);f.pack(fill='both',expand=True)
+            self.pages[name]=f
+            self.page_outer=getattr(self,'page_outer',{});self.page_outer[name]=outer
+        self.trees={};self.build_project();self.build_transcribe();self.build_review();self.build_translation();self.build_voice();self.build_timeline();self.build_export();self.build_settings()
+        bottom=ttk.Frame(self.root,padding=(12,5));bottom.pack(fill='x',side='bottom')
+        self.cancel_btn=ttk.Button(bottom,text='Cancel Job',command=self.cancel,state='disabled');self.cancel_btn.pack(side='right')
+        self.progress=ttk.Progressbar(bottom,mode='indeterminate',length=150);self.progress.pack(side='right',padx=8)
+        ttk.Label(bottom,textvariable=self.status,wraplength=820).pack(side='left',fill='x',expand=True)
+        self.root.after(100,self.poll)
+    def run(self):self.root.mainloop()
+    def v(self,k,default=''):
+        if k not in self.vars:self.vars[k]=tk.StringVar(value=str(self.config.get(k,default)))
+        return self.vars[k]
+    def btn(self,parent,text,cmd,side='left'):
+        b=ttk.Button(parent,text=text,command=lambda:self.safe(cmd));b.pack(side=side,padx=3,pady=3);self.controls.append(b);return b
+    def line(self,parent,label,key,default='',browse=None,choices=None):
+        row=ttk.Frame(parent);row.pack(fill='x',pady=4);ttk.Label(row,text=label,width=24).pack(side='left')
+        if choices:w=ttk.Combobox(row,textvariable=self.v(key,default),values=choices,state='readonly')
+        else:w=ttk.Entry(row,textvariable=self.v(key,default))
+        w.pack(side='left',fill='x',expand=True,padx=5)
+        if browse:self.btn(row,'Browse',lambda:self.browse(key,browse))
+        return w
+    def strip(self,parent):
+        f=ttk.Frame(parent);f.pack(fill='x',pady=4);return f
+    def note(self,parent,s):
+        ttk.Label(parent,text=s,wraplength=1060,justify='left').pack(anchor='w',pady=(4,10))
+    def browse(self,key,kind):
+        if kind=='dir':p=filedialog.askdirectory()
+        else:p=filedialog.askopenfilename(filetypes=[('Video','*.mp4 *.mov *.mkv')] if kind=='video' else [('All files','*.*')])
+        if p:self.v(key).set(p)
+    def safe(self,cmd):
+        if self.running:return
+        try:cmd()
+        except Exception as e:self.status.set(str(e));messagebox.showerror(APP_NAME,str(e))
+    def require(self):
+        if not self.project:raise ToolError('Create or open a project first.')
+        return self.project
+    def settings(self):
+        return {k:self.v(k).get().strip() for k in ['ffmpeg','ffprobe','whisper','model_path','threads','endpoint','api_model']}
+    def tools(self,asr=False):
+        s=self.settings();a=executable(s['ffmpeg'],'ffmpeg');b=executable(s['ffprobe'],'ffprobe')
+        if asr:return a,b,executable(s['whisper'],'whisper-cli'),s['model_path'],int(s['threads'])
+        return a,b
+    def start(self,label,fn,done=None):
+        if self.running:raise ToolError('A job is already running.')
+        self.running=True;self.status.set(label);self.progress.start(12);self.cancel_btn.configure(state='normal')
+        for b in self.controls:b.configure(state='disabled')
+        log=self.project.root/'logs'/'debug.log' if self.project else None
+        self.runner=Runner(log,lambda m:self.events.put(('progress',m)))
+        project=self.project
+        def worker():
+            try:
+                if project:project.event(label,'RUNNING')
+                result=fn(self.runner)
+                if project:project.event(label,'DONE')
+                self.events.put(('done',(label,done,result)))
+            except Exception as e:
+                if project:
+                    try:project.event(label,'CANCELLED' if self.runner.cancel.is_set() else 'FAIL',str(e))
+                    except Exception:pass
+                self.events.put(('error',str(e)))
+        threading.Thread(target=worker,daemon=True).start()
+    def poll(self):
+        try:
+            while True:
+                kind,payload=self.events.get_nowait()
+                if kind=='progress':self.status.set(payload);continue
+                self.running=False;self.progress.stop();self.cancel_btn.configure(state='disabled')
+                for b in self.controls:b.configure(state='normal')
+                if kind=='error':self.refresh();self.status.set(payload);messagebox.showerror(APP_NAME,payload)
+                else:
+                    label,done,result=payload
+                    try:
+                        if done:done(result)
+                        self.refresh();self.status.set(label+' completed. Review before approval.')
+                    except Exception as e:messagebox.showerror(APP_NAME,str(e))
+        except queue.Empty:pass
+        self.root.after(100,self.poll)
+    def cancel(self):
+        if self.runner:self.runner.cancel.set();self.status.set('Cancellation requested. Waiting for current operation to stop.')
+    def acquire(self,p):
+        lock=p.root/'.project.lock'
+        if self.lock==lock:return
+        try:
+            fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
+            with os.fdopen(fd,'w') as f:f.write(str(os.getpid()))
+        except FileExistsError:raise ToolError('Project is locked. If previous app crashed, close all copies before manually removing .project.lock.')
+        self.release_lock();self.lock=lock;self.project=p
+    def release_lock(self):
+        if self.lock:self.lock.unlink(missing_ok=True);self.lock=None
+    def close(self):
+        if self.running:
+            messagebox.showinfo(APP_NAME,'Cancel the current job and wait before closing.');return
+        self.release_lock();self.root.destroy()
+    def save(self):self.require().save();self.status.set('Project saved.')
+    def open_folder(self):open_local(self.require().root)
+    def open_project(self):
+        p=filedialog.askopenfilename(filetypes=[('Project JSON','project.json')])
+        if p:
+            obj=Project.open(p);self.acquire(obj);self.refresh()
+    def build_project(self):
+        f=self.pages['Project'];self.note(f,'Create a reusable project for a completed Chinese narrated video. The original MP4 remains read-only.')
+        self.line(f,'Model','new_model','OPH-4941');self.line(f,'Workflow','workflow','FQC');self.line(f,'Project Title','title','Training')
+        self.line(f,'Source video','source',browse='video');self.line(f,'Projects folder','parent',str(Path.home()/'AITrainingVideoProjects'),browse='dir')
+        r=self.strip(f);self.btn(r,'Create Project',self.new_project);self.btn(r,'Open Existing',self.open_project);self.btn(r,'Preview Source',lambda:open_local(self.require().data['source']));self.btn(r,'Export Profile',self.export_profile);self.btn(r,'Import Profile',self.import_profile)
+        self.media_label=tk.StringVar(value='');ttk.Label(f,textvariable=self.media_label,wraplength=1050,justify='left').pack(anchor='w',pady=14)
+    def new_project(self):
+        src=self.v('source').get();model=self.v('new_model').get();wf=self.v('workflow').get();title=self.v('title').get();parent=self.v('parent').get()
+        if not Path(src).is_file():raise ToolError('Choose a valid video.')
+        if not parent.strip():raise ToolError('Choose a projects folder.')
+        _,fp=self.tools()
+        def job(r):return Project.create(parent,model,wf,title,src,probe(src,fp,r))
+        self.start('Create Project',job,lambda p:self.acquire(p))
+    def export_profile(self):
+        p=self.require();name=filedialog.asksaveasfilename(defaultextension='.json')
+        if name:write_json(name,{'schema':1,'model':p.data['model'],'workflow':p.data['workflow'],'glossary':p.data['glossary']})
+    def import_profile(self):
+        p=self.require();name=filedialog.askopenfilename(filetypes=[('Profile JSON','*.json')])
+        if not name:return
+        obj=read_json(name)
+        if obj.get('schema')!=1 or obj.get('model')!=p.data['model']:raise ToolError('Profile must match project model.')
+        self.set_glossary(obj['glossary'])
+    def build_transcribe(self):
+        f=self.pages['Transcribe'];self.note(f,'Local Whisper Chinese recognition. Use an existing SRT or TSV instead if transcription is already available.')
+        self.line(f,'Audio track index (0-based)','audio_index','0')
+        r=self.strip(f);self.btn(r,'Extract Chinese WAV',self.extract_only);self.btn(r,'Start Local Whisper',self.asr);self.btn(r,'Import Chinese SRT / TSV',self.import_chinese)
+        self.note(f,'Configure whisper-cli.exe, the multilingual model and FFmpeg in Settings & Logs.')
+        self.tree(f,'raw')
+    def extract_only(self):
+        p=self.require();ff,_=self.tools();a=int(self.v('audio_index').get());self.start('Extract WAV',lambda r:extract(p,ff,r,a))
+    def asr(self):
+        p=self.require();ff,_,wh,model,threads=self.tools(True);a=int(self.v('audio_index').get())
+        if p.data['zh'] and not messagebox.askyesno(APP_NAME,'Replace Chinese draft and invalidate downstream approvals?'):return
+        self.start('Chinese transcription',lambda r:transcribe(p,ff,wh,model,threads,r,a),lambda _:self.select('Review'))
+    def import_chinese(self):
+        p=self.require();name=filedialog.askopenfilename(filetypes=[('Timed transcript','*.srt *.tsv')])
+        if name:
+            rows=validate(read_timed(name,'C'),p.duration);p.set_track('raw',rows);p.set_track('zh',[dict(c) for c in rows]);self.refresh()
+    def build_review(self):
+        f=self.pages['Review'];self.note(f,'Review corrected Chinese against the original recording and technical specification. Original transcript remains separate.')
+        r=self.strip(f);self.btn(r,'Edit Selected',lambda:self.edit('zh'));self.btn(r,'Split Selected',lambda:self.split('zh'));self.btn(r,'Merge Next',lambda:self.merge('zh'));self.btn(r,'Approve Chinese',lambda:self.approve('zh'));self.btn(r,'Edit Glossary',self.glossary);self.btn(r,'Term Suggestions',self.terms)
+        self.tree(f,'zh')
+    def tree(self,parent,key):
+        frm=ttk.Frame(parent);frm.pack(fill='both',expand=True,pady=5)
+        cols=('id','start','end','text','status')
+        t=ttk.Treeview(frm,columns=cols,show='headings',selectmode='browse')
+        for c,n,w in zip(cols,['ID','Start','End','Text','Approval'],[70,120,120,590,100]):t.heading(c,text=n);t.column(c,width=w,stretch=c=='text')
+        vs=ttk.Scrollbar(frm,orient='vertical',command=t.yview);hs=ttk.Scrollbar(frm,orient='horizontal',command=t.xview)
+        t.configure(yscrollcommand=vs.set,xscrollcommand=hs.set);vs.pack(side='right',fill='y');hs.pack(side='bottom',fill='x');t.pack(fill='both',expand=True)
+        self.trees[key]=t
+        if key!='raw':t.bind('<Double-1>',lambda e:self.safe(lambda:self.edit(key)))
+    def selected(self,key):
+        p=self.require();sel=self.trees[key].selection()
+        if not sel:raise ToolError('Select one row.')
+        idx=next(i for i,c in enumerate(p.data[key]) if c['id']==sel[0])
+        return p,idx
+    def text_dialog(self,title,initial,extra='',readonly=False):
+        win=tk.Toplevel(self.root);win.title(title);win.geometry('790x500');win.transient(self.root);win.grab_set()
+        if extra:ttk.Label(win,text=extra,wraplength=750).pack(fill='x',padx=10,pady=8)
+        txt=tk.Text(win,wrap='word',font=('Segoe UI',11));txt.pack(fill='both',expand=True,padx=10,pady=6);txt.insert('1.0',initial)
+        if readonly:txt.configure(state='disabled')
+        result=[]
+        def ok():result.append(txt.get('1.0','end-1c'));win.destroy()
+        f=ttk.Frame(win);f.pack(fill='x',padx=10,pady=6);ttk.Button(f,text='Approve / Continue' if readonly else 'Apply',command=ok).pack(side='right');ttk.Button(f,text='Cancel',command=win.destroy).pack(side='right',padx=4)
+        win.wait_window();return result[0] if result else None
+    def edit(self,key):
+        p,i=self.selected(key);c=p.data[key][i]
+        init=json.dumps({'start':tc(c['start_ms']),'end':tc(c['end_ms']),'text':c['text'],**({'parent':c.get('parent','')} if key=='en_sub' else {})},ensure_ascii=False,indent=2)
+        val=self.text_dialog('Edit '+c['id'],init,'Edit JSON fields; times use HH:MM:SS,mmm. Source IDs are preserved.')
+        if val is None:return
+        obj=json.loads(val);row=dict(c,start_ms=ms(obj['start']),end_ms=ms(obj['end']),text=obj['text'])
+        if key=='en_sub':row['parent']=obj.get('parent','')
+        rows=[dict(x) for x in p.data[key]];rows[i]=row;rows.sort(key=lambda x:x['start_ms']);p.set_track(key,rows);self.refresh()
+    def split(self,key):
+        p,i=self.selected(key);c=p.data[key][i];words=c['text'].split()
+        a=c['text'][:len(c['text'])//2];b=c['text'][len(c['text'])//2:]
+        init=json.dumps({'split':tc((c['start_ms']+c['end_ms'])//2),'first':a,'second':b},ensure_ascii=False,indent=2)
+        res=self.text_dialog('Split cue',init,'Edit both texts and split timestamp. Preserve all technical meaning.')
+        if res is None:return
+        j=json.loads(res);t=ms(j['split']);rows=[dict(x) for x in p.data[key]]
+        rows[i:i+1]=[dict(c,end_ms=t,text=j['first']),dict(c,id=c['id']+'-'+uuid.uuid4().hex[:5],start_ms=t,text=j['second'])]
+        if not c['start_ms']<t<c['end_ms']:raise ToolError('Split point must lie inside selected item.')
+        p.set_track(key,rows);self.refresh()
+    def merge(self,key):
+        p,i=self.selected(key);rows=[dict(x) for x in p.data[key]]
+        if i+1>=len(rows):raise ToolError('There is no following cue.')
+        a,b=rows[i:i+2]
+        if key=='en_sub' and a.get('parent')!=b.get('parent'):raise ToolError('Merge only subtitles in same narration block.')
+        if not messagebox.askyesno(APP_NAME,'Merge selected with next, including the gap?'):return
+        new=dict(a,end_ms=b['end_ms'],text=a['text']+' '+b['text'])
+        if key=='blocks':new['source_ids']=list(dict.fromkeys(a.get('source_ids',[])+b.get('source_ids',[])))
+        rows[i:i+2]=[new];p.set_track(key,rows);self.refresh()
+    def approve(self,key):
+        p=self.require();validate(p.data[key],p.duration)
+        warnings=subtitle_warnings(p.data[key]) if key in ('en_sub','bi_sub','zh') else []
+        if key=='en_sub' and p.data['blocks']:
+            warnings+=mapping_issues(p.data[key],p.data['blocks'])
+        if key=='blocks' and p.data['zh'] and not p.approved('zh'):raise ToolError('Approve corrected Chinese first.')
+        msg='Confirm ALL selected track content, technical terms, numbers, steps, timing and meaning against the actual video.\n'
+        if warnings:msg+='\nWarnings (full report saved):\n'+'\n'.join(warnings[:12])+'\n'
+        atomic(p.root/'verification'/f'{key}_review_warnings.txt','\n'.join(warnings))
+        if messagebox.askyesno(APP_NAME,msg+'\nApprove this revision?'):p.approve(key);self.refresh()
+    def set_glossary(self,terms):
+        p=self.require()
+        if not isinstance(terms,list) or any(not isinstance(x,dict) or not all(isinstance(x.get(k),str) for k in ('zh','en','spoken')) or not x['en'] for x in terms):raise ToolError('Glossary requires zh/en/spoken strings.')
+        p.data['glossary']=terms;p.data['voice']=None
+        for k in ['blocks','en_sub','bi_sub']:p.data['approved'].pop(k,None)
+        p.save();self.refresh()
+    def glossary(self):
+        p=self.require();v=self.text_dialog('Model Technical Glossary',json.dumps(p.data['glossary'],ensure_ascii=False,indent=2),'Changes invalidate English approval and voice. zh is recognition hint; spoken affects TTS only.')
+        if v is not None:self.set_glossary(json.loads(v))
+    def terms(self):
+        p=self.require();rows=review_terms(p.data['zh'],p.data['glossary']);self.text_dialog('Term Suggestions',json.dumps(rows,ensure_ascii=False,indent=2),'Suggestions only; compare source, do not blindly replace.',True)
+    def build_translation(self):
+        f=self.pages['Translation'];self.note(f,'Offline: edit/import English. External text exchange or authorized API sends only text you explicitly approve. No media upload.')
+        r=self.strip(f);self.btn(r,'Create English Draft',self.create_draft);self.btn(r,'Import English SRT / TSV',self.import_blocks);self.btn(r,'Export AI Request',self.export_request);self.btn(r,'Import AI JSON',self.import_response);self.btn(r,'Approved API',self.api)
+        r=self.strip(f);self.btn(r,'Edit Selected',lambda:self.edit('blocks'));self.btn(r,'Split Selected',lambda:self.split('blocks'));self.btn(r,'Merge Next',lambda:self.merge('blocks'));self.btn(r,'Approve Narration',lambda:self.approve('blocks'));self.btn(r,'Preview Range',lambda:self.preview('blocks'))
+        self.tree(f,'blocks')
+    def create_draft(self):
+        p=self.require()
+        if not p.approved('zh'):raise ToolError('Approve Chinese first.')
+        if p.data['blocks'] and not messagebox.askyesno(APP_NAME,'Replace existing English draft?'):return
+        p.set_track('blocks',[dict(id=f'B{i:03}',start_ms=c['start_ms'],end_ms=c['end_ms'],text='[TRANSLATE] '+c['text'],source_ids=[c['id']]) for i,c in enumerate(p.data['zh'],1)]);self.refresh()
+    def import_blocks(self):
+        p=self.require();name=filedialog.askopenfilename(filetypes=[('Timed English','*.srt *.tsv')])
+        if name:
+            rows=read_timed(name,'B')
+            for c in rows:c['source_ids']=[z['id'] for z in p.data['zh'] if z['start_ms']<c['end_ms'] and z['end_ms']>c['start_ms']]
+            p.set_track('blocks',rows);self.refresh()
+    def get_request(self):
+        p=self.require()
+        if not p.approved('zh'):raise ToolError('Approve Chinese first.')
+        req=translation_request(p.data['zh'],p.data['glossary'])
+        val=self.text_dialog('Review/redact AI request',json.dumps(req,ensure_ascii=False,indent=2),'Remove confidential information (SN, MAC, credentials, customer names). Text export does not itself contact an AI, but pasting/sending is external transfer.')
+        if val is None:return None
+        change=json.loads(val)
+        if not isinstance(change,dict) or set(change)!={'schema','instructions','terms','segments'} or not isinstance(change['segments'],list) or [c.get('id') for c in change['segments']]!=[c['id'] for c in req['segments']]:raise ToolError('Keep schema and segment IDs unchanged.')
+        return change
+    def export_request(self):
+        req=self.get_request()
+        if req is None:return
+        name=filedialog.asksaveasfilename(defaultextension='.json',initialfile='translation_request.json')
+        if name:write_json(name,req)
+    def apply_response(self,obj):
+        p=self.require();rows,w=import_translation(obj,p.data['zh']);p.set_track('blocks',rows)
+        atomic(p.root/'verification'/'translation_warnings.txt','\n'.join(w))
+        if w:messagebox.showwarning(APP_NAME,'Review numeric/condition changes:\n'+'\n'.join(w[:12]))
+        self.refresh()
+    def import_response(self):
+        name=filedialog.askopenfilename(filetypes=[('AI JSON','*.json')])
+        if name:self.apply_response(read_json(name))
+    def api(self):
+        p=self.require();req=self.get_request()
+        if req is None:return
+        s=self.settings();endpoint=s['endpoint'];model=s['api_model']
+        if not messagebox.askyesno(APP_NAME,f'Send the reviewed text to:\n{endpoint}\nModel: {model}\nNo media. Confirm company authorization and data policy.'):return
+        p.event('API_CONSENT','APPROVED',digest(req))
+        def job(r):
+            # No automatic retries; cancellation prevents applying a late response.
+            r.check();result=approved_api(req,endpoint,model,True);r.check();return result
+        self.start('Authorized AI translation',job,self.apply_response)
+    def build_voice(self):
+        f=self.pages['Narration'];self.note(f,'Narration blocks are independent of short subtitle cues. Use actual installed US English voice. Higher speed needs listening review.')
+        self.voice_combo=self.line(f,'Voice','voice','Microsoft Zira Desktop',choices=['Microsoft Zira Desktop','Microsoft David Desktop'])
+        self.line(f,'Maximum SAPI rate','maxrate','4',choices=['0','1','2','3','4','5','6','7','8','9','10']);self.line(f,'Maximum tempo multiplier','maxtempo','1.15',choices=['1.00','1.05','1.10','1.15'])
+        r=self.strip(f);self.btn(r,'Check Installed Voices',self.check_voices);self.btn(r,'Generate / Fit All',self.generate);self.btn(r,'Import Existing English WAV',self.import_audio);self.btn(r,'Listen Master',lambda:open_local(verify_master(self.require(),False)));self.btn(r,'Approve Voice',self.approve_voice)
+        self.voice_label=tk.StringVar();ttk.Label(f,textvariable=self.voice_label,wraplength=1000).pack(anchor='w',pady=10)
+        self.note(f,'All blocks are checked. Failed timing is listed in voice_timing.csv; edit the narration and retry. Unchanged segments are reused from cache. No clipped speech.')
+        self.btn(self.strip(f),'Open Timing Report',lambda:open_local(self.require().root/'05_voice'/'voice_timing.csv'))
+    def check_voices(self):
+        def done(v):
+            names=[x['name'] for x in v if x['culture']=='en-US']
+            self.voice_combo.configure(values=names)
+            if not names:messagebox.showwarning(APP_NAME,'No enabled en-US System.Speech voice installed.')
+            elif self.v('voice').get() not in names:self.v('voice').set(names[0])
+        self.start('Enumerate Windows voices',sapi_list,done)
+    def generate(self):
+        p=self.require();ff,_=self.tools();voice=self.v('voice').get();r=int(self.v('maxrate').get());tempo=float(self.v('maxtempo').get())
+        if any('[TRANSLATE]' in b['text'] for b in p.data['blocks']):raise ToolError('Finish English translation first.')
+        if r>4 and not messagebox.askyesno(APP_NAME,'Fast speech may reduce clarity. Explicitly allow rates >4 and review every affected segment?'):return
+        self.start('Voice generation',lambda run:build_master(p,voice,ff,run,maxrate=r,maxtempo=tempo))
+    def import_audio(self):
+        p=self.require();name=filedialog.askopenfilename(filetypes=[('Existing English audio','*.wav *.mp3')])
+        if name:
+            ff,_=self.tools();self.start('Import English audio',lambda r:import_master(p,name,ff,r))
+    def approve_voice(self):
+        p=self.require();verify_master(p,False)
+        if messagebox.askyesno(APP_NAME,'Have you listened to all speech, checked sync and pronunciation, and confirmed no words are cut?'):
+            p.data['voice']['reviewed']=True;p.save();self.refresh()
+    def build_timeline(self):
+        f=self.pages['Timeline'];self.note(f,'Edit English display cues separately from narration. Auto timing is approximate; preview and approve. Chinese and bilingual tracks can be exported separately.')
+        r=self.strip(f);self.btn(r,'Import English Subtitle SRT',self.import_sub);self.btn(r,'Auto Split / Align',self.auto_sub);self.btn(r,'Edit Selected',lambda:self.edit('en_sub'));self.btn(r,'Split Selected',lambda:self.split('en_sub'));self.btn(r,'Merge Next',lambda:self.merge('en_sub'));self.btn(r,'Approve English Subtitles',lambda:self.approve('en_sub'));self.btn(r,'Preview Range',lambda:self.preview('en_sub'))
+        pane=ttk.Panedwindow(f,orient=tk.VERTICAL);pane.pack(fill='both',expand=True)
+        a=ttk.Labelframe(pane,text='English display timeline');b=ttk.Labelframe(pane,text='Bilingual display timeline');pane.add(a,weight=2);pane.add(b,weight=1)
+        self.tree(a,'en_sub')
+        r=self.strip(b);self.btn(r,'Create Bilingual Draft',self.create_bilingual);self.btn(r,'Edit Bilingual',lambda:self.edit('bi_sub'));self.btn(r,'Approve Bilingual',lambda:self.approve('bi_sub'))
+        self.tree(b,'bi_sub')
+    def preview(self,key):
+        p,i=self.selected(key);c=p.data[key][i];ff,_=self.tools()
+        english=bool(p.data.get('voice'))
+        self.start('Render range preview',lambda r:preview_range(p,ff,r,c['start_ms'],c['end_ms'],english,key if key in ('en_sub','bi_sub') else None),open_local)
+    def import_sub(self):
+        p=self.require();name=filedialog.askopenfilename(filetypes=[('SubRip','*.srt')])
+        if name:p.set_track('en_sub',associate(parse_srt(name),p.data['blocks']));self.refresh()
+    def auto_sub(self):
+        p=self.require()
+        if not p.approved('blocks'):raise ToolError('Approve narration first.')
+        ends=(p.data.get('voice') or {}).get('actual_ends',{})
+        p.set_track('en_sub',make_subtitles(p.data['blocks'],ends));self.refresh()
+    def create_bilingual(self):
+        p=self.require()
+        if not p.approved('en_sub') or not p.approved('zh'):raise ToolError('Approve English and Chinese subtitles first.')
+        p.set_track('bi_sub',bilingual(p.data['en_sub'],p.data['zh']));self.refresh()
+    def build_export(self):
+        f=self.pages['Export & QA'];self.note(f,'Audio, subtitle language, subtitle mode and compression are separate. Source picture stays unchanged in Preserve + switchable mode when compatible.')
+        self.line(f,'Audio','audio_mode','English',choices=['English','Original Chinese']);self.line(f,'Subtitle Language','sub_lang','English',choices=['English','Chinese','Bilingual','None']);self.line(f,'Subtitle Mode','sub_mode','Switchable',choices=['Switchable','Burn-in','Sidecar only']);self.line(f,'Video Quality','quality','Preserve',choices=['Preserve','Balanced','Compact'])
+        r=self.strip(f);self.btn(r,'Render & Verify MP4',self.export);self.btn(r,'Play Latest Export',self.play_export);self.btn(r,'Approve Latest Final',self.approve_final);self.btn(r,'Open Project Folder',self.open_folder)
+        self.export_label=tk.StringVar();ttk.Label(f,textvariable=self.export_label,wraplength=1050,justify='left').pack(anchor='w',pady=12)
+    def export(self):
+        p=self.require();ff,fp=self.tools()
+        opts=[self.v(k).get() for k in ('audio_mode','sub_lang','sub_mode','quality')]
+        self.start('Export / technical verification',lambda r:export_video(p,ff,fp,r,*opts))
+    def latest(self):
+        p=self.require()
+        if not p.data['exports']:raise ToolError('No exported film.')
+        e=p.data['exports'][-1]
+        if not Path(e['path']).is_file():raise ToolError('Export moved or deleted.')
+        return p,e
+    def play_export(self):open_local(self.latest()[1]['path'])
+    def approve_final(self):
+        p,e=self.latest()
+        if sha(e['path'])!=e['hash']:raise ToolError('Export was modified.')
+        if messagebox.askyesno(APP_NAME,'Confirm full playback, exact technical meaning, voice sync, subtitle visibility/selection, and picture legibility. Mark this exported file as manually approved?'):
+            e['status']='MANUAL APPROVED';e['approved_at']=now();p.save();write_json(Path(e['path']).parent/'manual_approval.json',e);self.refresh()
+    def build_settings(self):
+        f=self.pages['Settings & Logs'];self.note(f,'Set paths to existing local tools. No automatic downloads. Windows speech is supplied by the OS. API is optional and disabled by default.')
+        self.line(f,'FFmpeg executable','ffmpeg',browse='file');self.line(f,'FFprobe executable','ffprobe',browse='file');self.line(f,'Whisper CLI','whisper',browse='file');self.line(f,'Whisper model (.bin)','model_path',browse='file');self.line(f,'CPU threads','threads','6')
+        self.line(f,'Approved API endpoint','endpoint');self.line(f,'API model','api_model')
+        self.note(f,'API key must be set as ATVT_API_KEY environment variable before launch. No key is saved.')
+        r=self.strip(f);self.btn(r,'Save Settings',self.save_settings);self.btn(r,'Check Dependencies',self.deps);self.btn(r,'Open Execution Log',lambda:open_local(self.require().root/'logs'/'execution.jsonl'));self.btn(r,'Open Debug Log',lambda:open_local(self.require().root/'logs'/'debug.log'))
+        self.dep_label=tk.StringVar();ttk.Label(f,textvariable=self.dep_label,wraplength=1000,justify='left').pack(anchor='w',pady=8)
+    def save_settings(self):
+        write_json(CONFIG,self.settings());self.status.set('Settings saved (no API credentials).')
+    def deps(self):
+        s=self.settings()
+        def job(r):
+            result=[]
+            for field,name in [('ffmpeg','ffmpeg'),('ffprobe','ffprobe'),('whisper','whisper-cli')]:
+                try:
+                    x=executable(s[field],name);out=r.run([x,'-version' if field!='whisper' else '-h']);result.append(name+': available')
+                    if field=='ffmpeg':
+                        enc=r.run([x,'-hide_banner','-encoders']);fil=r.run([x,'-hide_banner','-filters'])
+                        missing=[x for x in ['libx264','aac','mov_text','libmp3lame'] if x not in enc]+[x for x in ['subtitles','atempo'] if x not in fil]
+                        if missing:result.append('Missing capabilities: '+', '.join(missing))
+                except Exception as e:result.append(name+': '+str(e))
+            result.append('Whisper model: '+('found' if Path(s['model_path']).is_file() else 'missing'))
+            try:result.append('Enabled voices: '+', '.join(x['name'] for x in sapi_list(r)))
+            except Exception as e:result.append(str(e))
+            return '\n'.join(result)
+        self.start('Dependency check',job,lambda x:self.dep_label.set(x))
+    def select(self,name):self.tabs.select(self.page_outer[name])
+    def run_next(self):
+        p=self.require();d=p.data
+        if self.quick.get()=='Advanced':raise ToolError('Advanced Mode: choose individual stage tabs.')
+        if self.v('audio_mode').get()=='Original Chinese' and self.v('sub_lang').get()=='None':self.select('Export & QA');self.export();return
+        if not d['zh']:self.select('Transcribe');self.asr()
+        elif not p.approved('zh'):self.select('Review');self.status.set('Review and approve Chinese, then Run Next Stage.')
+        elif self.v('audio_mode').get()=='Original Chinese' and self.v('sub_lang').get()=='Chinese':self.select('Export & QA');self.export()
+        elif not p.approved('blocks'):self.select('Translation');self.status.set('Translate / review English and approve before voice.')
+        elif self.v('audio_mode').get()=='English' and not d.get('voice'):self.select('Narration');self.generate()
+        elif self.v('audio_mode').get()=='English' and not d['voice'].get('reviewed'):self.select('Narration');self.status.set('Listen to the master and approve voice.')
+        elif self.v('sub_lang').get() in ('English','Bilingual') and not p.approved('en_sub'):
+            self.select('Timeline')
+            if not d['en_sub']:self.auto_sub()
+            self.status.set('Review and approve English subtitles.')
+        elif self.v('sub_lang').get()=='Bilingual' and not p.approved('bi_sub'):
+            self.select('Timeline')
+            if not d['bi_sub']:self.create_bilingual()
+            self.status.set('Review and approve bilingual subtitles.')
+        else:self.select('Export & QA');self.export()
+    def refresh(self):
+        if not self.project:return
+        p=self.project;d=p.data
+        self.header.set(d['model']+' / '+d['title']+'    —    '+VERSION)
+        m=d['media'];self.media_label.set(f"Project: {p.root}\nSource: {d['source']}\nDuration: {tc(p.duration)} | {m['width']} × {m['height']} | {m['codec']} | audio streams: {len(m['audio'])}\nProfile: {d['workflow']}")
+        for k,t in self.trees.items():
+            sel=t.selection();t.delete(*t.get_children())
+            for x in d[k]:
+                status='APPROVED' if p.approved(k) else 'DRAFT'
+                t.insert('','end',iid=x['id'],values=(x['id'],tc(x['start_ms']),tc(x['end_ms']),plain(x['text']),status))
+            if sel and t.exists(sel[0]):t.selection_set(sel[0])
+        v=d.get('voice');self.voice_label.set('No current English voice' if not v else f"{v['name']} | {'APPROVED' if v['reviewed'] else 'LISTEN & REVIEW'} | {v['master']}")
+        self.export_label.set('\n'.join(e['status']+'\n'+e['path'] for e in d['exports'][-3:]))
