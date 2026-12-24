@@ -1,4 +1,8 @@
 # Changelog
+## 1.0.0-rc4 (2026-12-24)
+- Correct Windows filesystem identity assertions: 8.3 alias RUNNER~1 vs runneradmin no longer produces false failure; use Path.samefile on existing binary/model and CRT selections.
+- Add regression of alternate path spelling and unrelated file with identical bytes (must still fail). Keep integrity, no-PATH and model-corruption checks unchanged; correct stale error text.
+- RC3 CRT discovery and dependency locks unchanged; real GitHub Windows run still pending.
 ## 1.0.0-rc3 (2026-12-24)
 - Fix CI Redist discovery: stop casting directory names to PowerShell System.Version; select complete numeric x64 VC143 CRT candidates, with v143 alias fallback; skip incomplete or irrelevant folders.
 - Add pre-download dependency regression step and five CRT discovery/CLI tests; preserve strict CRT and archive integrity requirements.

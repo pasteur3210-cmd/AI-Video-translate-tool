@@ -20,14 +20,28 @@ class DependencyTests(unittest.TestCase):
     def manifest(self):
         files={p.relative_to(self.bundle).as_posix():sha(p) for p in self.bundle.rglob('*') if p.is_file() and p.name!='tools_manifest.json'}
         write_json(self.bundle/'tools_manifest.json',dict(schema=1,app_version=VERSION,files=files))
+    def assertSameFile(self,actual,expected):
+        # Windows 8.3 names (RUNNER~1) and expanded names (runneradmin)
+        # can refer to the same file/folder, while Path equality is lexical.
+        self.assertTrue(Path(actual).samefile(expected),f'Expected same filesystem object: {actual!s} vs {expected!s}')
+    def test_path_identity_alias_and_wrong_target(self):
+        expected=self.bundle/LAYOUT['ffmpeg']
+        alias=expected.parent/'..'/'ffmpeg'/expected.name
+        self.assertNotEqual(str(alias),str(expected))
+        self.assertSameFile(alias,expected)
+        # Also exercise the temp-root alias on Windows runners where it is short.
+        self.assertSameFile(expected.resolve(),expected)
+        unrelated=self.root/'unrelated.exe';unrelated.write_bytes(expected.read_bytes())
+        with self.assertRaises(AssertionError):
+            self.assertSameFile(unrelated,expected)
     def test_no_path_resolution(self):
         with patch('shutil.which',side_effect=AssertionError('No PATH fallback')):
             d=Dependencies(self.bundle)
             ff,fp,wh,mo,t=d.media({},True)
-            self.assertEqual(Path(ff),self.bundle/LAYOUT['ffmpeg'])
-            self.assertEqual(Path(fp),self.bundle/LAYOUT['ffprobe'])
-            self.assertEqual(Path(wh),self.bundle/LAYOUT['whisper'])
-            self.assertEqual(Path(mo),self.bundle/LAYOUT['model_path'])
+            self.assertSameFile(ff,self.bundle/LAYOUT['ffmpeg'])
+            self.assertSameFile(fp,self.bundle/LAYOUT['ffprobe'])
+            self.assertSameFile(wh,self.bundle/LAYOUT['whisper'])
+            self.assertSameFile(mo,self.bundle/LAYOUT['model_path'])
             self.assertEqual(t,6)
     def test_missing_manifest_blocks(self):
         (self.bundle/'tools_manifest.json').unlink()
@@ -37,7 +51,7 @@ class DependencyTests(unittest.TestCase):
         (self.bundle/LAYOUT['model_path']).write_bytes(b'broken')
         with self.assertRaisesRegex(ToolError,'integrity'):d.media({},True)
         # Unrelated media stage may still function if no ASR requested.
-        self.assertEqual(Path(d.media({})[0]),self.bundle/LAYOUT['ffmpeg'])
+        self.assertSameFile(d.media({})[0],self.bundle/LAYOUT['ffmpeg'])
     def test_deleted_dll_blocks(self):
         self.dll.unlink()
         with self.assertRaisesRegex(ToolError,'inventory'):Dependencies(self.bundle).media({},True)
@@ -94,17 +108,17 @@ class DependencyTests(unittest.TestCase):
         self.create_crt(vs,'v143')
         self.create_crt(vs,'README')
         # The precise RC2 regression: v143 alongside numeric directories.
-        self.assertEqual(find_crt_dir(vs),wanted)
+        self.assertSameFile(find_crt_dir(vs),wanted)
     def test_crt_skip_incomplete_latest(self):
         vs=self.root/'VS'
         old=self.create_crt(vs,'14.38.20000')
         self.create_crt(vs,'14.44.10000',False)
         self.create_crt(vs,'14.50.10000',arch='x86')
-        self.assertEqual(find_crt_dir(vs),old)
+        self.assertSameFile(find_crt_dir(vs),old)
     def test_crt_alias_only(self):
         vs=self.root/'VS'
         expected=self.create_crt(vs,'v143')
-        self.assertEqual(find_crt_dir(vs),expected)
+        self.assertSameFile(find_crt_dir(vs),expected)
     def test_crt_missing_or_incomplete(self):
         vs=self.root/'VS'
         self.assertIsNone(find_crt_dir(vs))
@@ -119,7 +133,7 @@ class DependencyTests(unittest.TestCase):
         args=['prepare_dependencies.py','--destination',str(self.root/'dest'),'--cache',str(self.root/'cache'),'--require-crt','--vs-installation',str(vs)]
         with patch.object(sys,'argv',args),patch.object(prepare,'fetch',side_effect=lambda url,dest,expected=None: dest),patch.object(prepare,'stage_archives') as stage:
             prepare.main()
-        self.assertEqual(stage.call_args.args[5],wanted)
+        self.assertSameFile(stage.call_args.args[5],wanted)
         self.assertTrue(stage.call_args.kwargs['require_crt'])
     def test_stage_archive_and_lock_check(self):
         ff=self.root/'f.zip';wh=self.root/'w.zip';mo=self.root/'model.bin'

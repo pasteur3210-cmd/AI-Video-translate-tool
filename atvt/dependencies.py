@@ -18,7 +18,7 @@ def _is_hash(s): return isinstance(s,str) and bool(re.fullmatch(r'[a-f0-9]{64}',
 def read_manifest(root):
     root=Path(root)
     try: data=read_json(root/'tools_manifest.json')
-    except (OSError,ValueError) as e: raise ToolError('Deployment manifest missing/invalid: extract the entire RC2 Windows artifact.') from e
+    except (OSError,ValueError) as e: raise ToolError('Deployment manifest missing/invalid: extract the entire matching Windows artifact.') from e
     files=data.get('files') if isinstance(data,dict) else None
     if not isinstance(data,dict) or data.get('schema')!=1 or data.get('app_version')!=VERSION or not isinstance(files,dict) or not REQUIRED<=files.keys():
         raise ToolError('Deployment manifest incomplete or version mismatch.')
