@@ -1,11 +1,11 @@
-import json, tempfile, unittest, zipfile, hashlib, os
+import json, tempfile, unittest, zipfile, hashlib, os, sys
 from pathlib import Path
 from unittest.mock import patch
 from atvt import VERSION
 from atvt.core import sha, write_json, ToolError
 from atvt.dependencies import Dependencies, LAYOUT, verify_bundle, environment_check, choose_voice
 from atvt.media import Runner
-from scripts.prepare_dependencies import stage_archives,safe_extract
+from scripts.prepare_dependencies import stage_archives,safe_extract,find_crt_dir,CRT_REQUIRED
 
 class DependencyTests(unittest.TestCase):
     def setUp(self):
@@ -82,6 +82,45 @@ class DependencyTests(unittest.TestCase):
         with zipfile.ZipFile(z,'w') as f:f.writestr('../escape','bad')
         with self.assertRaisesRegex(RuntimeError,'Unsafe ZIP'):safe_extract(z,self.root/'unzip')
         self.assertFalse((self.root/'escape').exists())
+    def create_crt(self,vs,name,complete=True,arch='x64'):
+        p=vs/'VC'/'Redist'/'MSVC'/name/arch/'Microsoft.VC143.CRT';p.mkdir(parents=True,exist_ok=True)
+        names=CRT_REQUIRED if complete else {'msvcp140.dll'}
+        for n in names:(p/n).write_bytes(b'fixture')
+        return p
+    def test_crt_mixed_names_numeric_latest(self):
+        vs=self.root/'VS installation'
+        self.create_crt(vs,'14.9.100')
+        wanted=self.create_crt(vs,'14.40.30000')
+        self.create_crt(vs,'v143')
+        self.create_crt(vs,'README')
+        # The precise RC2 regression: v143 alongside numeric directories.
+        self.assertEqual(find_crt_dir(vs),wanted)
+    def test_crt_skip_incomplete_latest(self):
+        vs=self.root/'VS'
+        old=self.create_crt(vs,'14.38.20000')
+        self.create_crt(vs,'14.44.10000',False)
+        self.create_crt(vs,'14.50.10000',arch='x86')
+        self.assertEqual(find_crt_dir(vs),old)
+    def test_crt_alias_only(self):
+        vs=self.root/'VS'
+        expected=self.create_crt(vs,'v143')
+        self.assertEqual(find_crt_dir(vs),expected)
+    def test_crt_missing_or_incomplete(self):
+        vs=self.root/'VS'
+        self.assertIsNone(find_crt_dir(vs))
+        self.create_crt(vs,'14.44.10000',False)
+        self.create_crt(vs,'v143',False)
+        self.create_crt(vs,'other')
+        self.assertIsNone(find_crt_dir(vs))
+    def test_crt_cli_passes_selected_directory_to_stager(self):
+        from scripts import prepare_dependencies as prepare
+        vs=self.root/'VS path with spaces';wanted=self.create_crt(vs,'14.40.1')
+        self.create_crt(vs,'v143')
+        args=['prepare_dependencies.py','--destination',str(self.root/'dest'),'--cache',str(self.root/'cache'),'--require-crt','--vs-installation',str(vs)]
+        with patch.object(sys,'argv',args),patch.object(prepare,'fetch',side_effect=lambda url,dest,expected=None: dest),patch.object(prepare,'stage_archives') as stage:
+            prepare.main()
+        self.assertEqual(stage.call_args.args[5],wanted)
+        self.assertTrue(stage.call_args.kwargs['require_crt'])
     def test_stage_archive_and_lock_check(self):
         ff=self.root/'f.zip';wh=self.root/'w.zip';mo=self.root/'model.bin'
         with zipfile.ZipFile(ff,'w') as z:

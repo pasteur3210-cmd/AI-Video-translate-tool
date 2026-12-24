@@ -16,8 +16,9 @@ def main():
         if not re.fullmatch('[a-f0-9]{64}',lock[k]['sha256']) or not lock[k]['url'].startswith('https://'):
             raise RuntimeError('Invalid dependency lock: '+k)
     workflow=(ROOT/'.github/workflows/windows-build.yml').read_text()
-    for x in ('AITrainingVideoTool_V1.0_RC2_Windows','prepare_dependencies.py','verify_bundle.py','release_gate.py --dist dist'):
+    for x in ('AITrainingVideoTool_V1.0_RC3_Windows','prepare_dependencies.py','--vs-installation','Preflight dependency discovery regression','verify_bundle.py','release_gate.py --dist dist'):
         if x not in workflow:raise RuntimeError('Deployment workflow gate missing: '+x)
+    if 'Sort-Object {[version]' in workflow:raise RuntimeError('Unsafe Redist version sorting reintroduced.')
     if a.dist:
         from atvt.dependencies import verify_bundle
         verify_bundle(Path(a.dist)/'AITrainingVideoTool')

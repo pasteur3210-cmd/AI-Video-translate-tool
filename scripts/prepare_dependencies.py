@@ -1,6 +1,6 @@
 """Build-time only: obtain fixed upstream archives; never run on operator PC."""
 from __future__ import annotations
-import argparse, hashlib, json, os, shutil, stat, sys, tempfile, time, urllib.request, zipfile
+import argparse, hashlib, json, os, re, shutil, stat, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path, PurePosixPath
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -8,6 +8,42 @@ from atvt import VERSION
 from atvt.core import sha, write_json
 from atvt.dependencies import REQUIRED, verify_bundle
 LOCK=ROOT/'dependencies.lock.json'
+CRT_REQUIRED=frozenset({'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll'})
+
+def find_crt_dir(vs_installation):
+    """Select complete x64 VC143 CRT, newest numeric version first; v143 alias last.
+
+    Visual Studio also creates non-version directory names (e.g. v143).
+    Do not convert arbitrary folder names to System.Version.
+    """
+    root=Path(vs_installation)/'VC'/'Redist'/'MSVC'
+    if not root.is_dir():
+        print('VC Redist root not found:',root)
+        return None
+    candidates=[]
+    for directory in root.iterdir():
+        if not directory.is_dir():continue
+        name=directory.name
+        if re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}',name):
+            key=(1,tuple(int(x) for x in name.split('.')))
+        elif name.casefold()=='v143':
+            key=(0,())
+        else:
+            print('Skipping non-version Redist directory:',name)
+            continue
+        candidates.append((key,directory))
+    for _,directory in sorted(candidates,key=lambda item:item[0],reverse=True):
+        crt=directory/'x64'/'Microsoft.VC143.CRT'
+        names={p.name.lower() for p in crt.iterdir() if p.is_file()} if crt.is_dir() else set()
+        missing=CRT_REQUIRED-names
+        if missing:
+            print('Skipping incomplete x64 CRT:',crt,'missing',', '.join(sorted(missing)))
+            continue
+        print('Selected x64 VC143 CRT:',crt)
+        return crt
+    print('No complete x64 VC143 CRT found in:',root)
+    return None
+
 
 def fetch(url,dest,expected=None):
     dest=Path(dest);dest.parent.mkdir(parents=True,exist_ok=True)
@@ -85,7 +121,7 @@ def stage_archives(destination,ffarchive,wharchive,model,lock,crt_dir=None,notic
                 if not dest.exists():shutil.copy2(dll,dest)
         if require_crt:
             names={p.name.lower() for p in wb.iterdir()}
-            required={'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll'}
+            required=CRT_REQUIRED
             if not required<=names:raise RuntimeError('App-local VC143 runtime missing: '+', '.join(sorted(required-names))+'; no artifact will be released.')
         filename=lock['model']['filename']
         if filename!='ggml-small-q5_1.bin':raise RuntimeError('Unexpected locked model filename')
@@ -104,12 +140,13 @@ def stage_archives(destination,ffarchive,wharchive,model,lock,crt_dir=None,notic
     print('Prepared and verified',len(files),'deployment files at',destination)
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--destination',required=True);ap.add_argument('--cache',default=str(ROOT/'.build_deps'));ap.add_argument('--crt-dir');ap.add_argument('--require-crt',action='store_true');args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--destination',required=True);ap.add_argument('--cache',default=str(ROOT/'.build_deps'));ap.add_argument('--crt-dir');ap.add_argument('--vs-installation');ap.add_argument('--require-crt',action='store_true');args=ap.parse_args()
+    crt=args.crt_dir or (find_crt_dir(args.vs_installation) if args.vs_installation else None)
     lock=json.loads(LOCK.read_text());cache=Path(args.cache).resolve()
     ff=fetch(lock['ffmpeg']['url'],cache/'ffmpeg.zip',lock['ffmpeg']['sha256'])
     wh=fetch(lock['whisper']['url'],cache/'whisper.zip',lock['whisper']['sha256'])
     mo=fetch(lock['model']['url'],cache/lock['model']['filename'],lock['model']['sha256'])
     lic=fetch('https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/LICENSE',cache/'whisper_LICENSE.txt')
     modelcard=fetch('https://huggingface.co/ggerganov/whisper.cpp/raw/fb5ed9369c26eaf08392504d8446da431e0fffb9/README.md',cache/'model_README.md')
-    stage_archives(args.destination,ff,wh,mo,lock,args.crt_dir,[(lic,'whisper/LICENSE.txt'),(modelcard,'model/README.md')],require_crt=args.require_crt)
+    stage_archives(args.destination,ff,wh,mo,lock,crt,[(lic,'whisper/LICENSE.txt'),(modelcard,'model/README.md')],require_crt=args.require_crt)
 if __name__=='__main__':main()

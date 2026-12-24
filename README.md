@@ -1,11 +1,11 @@
-# AI Training Video Tool V1.0 RC2
+# AI Training Video Tool V1.0 RC3
 **Status: release candidate, NOT a validated Windows production release.**  
-Version 1.0.0-rc2 (Windows 11 English x64). Source package; no prebuilt EXE.
+Version 1.0.0-rc3 (Windows 11 English x64). Source package; no prebuilt EXE.
 
 ## Build on GitHub (no Python on operator PC)
 1. Extract the Clean GitHub Upload ZIP. Upload contents of the extracted root (including the hidden .github folder), not the ZIP itself, to a private GitHub repository.
 2. Open Actions → Windows Build → Run workflow (or push to main/master).
-3. Wait for all steps to pass, then download artifact `AITrainingVideoTool_V1.0_RC2_Windows`.
+3. Wait for all steps to pass, then download artifact `AITrainingVideoTool_V1.0_RC3_Windows`.
 4. Extract the ENTIRE artifact; double-click `AITrainingVideoTool.exe` in the folder. Keep _internal/resource files. Do not run from inside ZIP.
 5. First run automatically checks the packaged FFmpeg, FFprobe, Whisper CPU engine, model, installed voices and output folder. Leave the four override fields blank; choose Use Bundled Defaults if stale settings were carried from RC1. Keep the full artifact, including tools/, models/, tools_manifest.json, THIRD_PARTY_NOTICES/ and _internal/. No separately installed tools or Python are required for packaged media operations.
 6. Windows SAPI normally uses an installed en-US female voice (Zira preferred). Another voice requires explicit choice; no silent male fallback. Settings → Time & language → Speech / Language & region, install approved US English speech pack if missing. Run Check Installed Voices. The bridge uses process-scoped RemoteSigned (like the prior generator); corporate MachinePolicy/UserPolicy still controls execution. Respect IT policy; do not bypass blocked PowerShell. If blocked, ask IT about signed/approved script deployment.
@@ -31,7 +31,7 @@ Version 1.0.0-rc2 (Windows 11 English x64). Source package; no prebuilt EXE.
 01_extract/zh_input.wav; 02_asr/zh_raw.srt/.txt; 03_review/zh_corrected.srt/.txt; 04_translation/en_narration.srt/.txt; 05_voice/segments/, voice_timing.csv, english_master.wav, english.mp3; 06_subtitles/en_subtitles.srt/.txt, bilingual.srt/.txt; 07_export/Run_*/MP4, matching SRT when selected, QA_report.json, manual_approval.json; logs/execution.jsonl, debug.log; verification/revisions and warning files.
 
 ## Runtime and release limits
-- Windows real SAPI, Whisper accuracy, DLL compatibility and GUI layout/DPI must be tested on your PC. This RC2 source has not yet been run on the actual GitHub Windows runner. API needs provider approval, not tested against a real endpoint.
+- Windows real SAPI, Whisper accuracy, DLL compatibility and GUI layout/DPI must be tested on your PC. This RC3 source has not yet been run on the actual GitHub Windows runner. API needs provider approval, not tested against a real endpoint.
 - 16m28s original media & 62-segment long guide not provided for full integration; synthetic 987.5-second timeline test is not real speech/video validation.
 - Preview is external registered player; no embedded real-time playback or graphical draggable timeline. JSON editing is functional but usability feedback requested.
 - Only technical decode/stream/timing checks labeled TECHNICAL PASS; manual approval requires playback and specification verification.

@@ -1,4 +1,8 @@
 # Changelog
+## 1.0.0-rc3 (2026-12-24)
+- Fix CI Redist discovery: stop casting directory names to PowerShell System.Version; select complete numeric x64 VC143 CRT candidates, with v143 alias fallback; skip incomplete or irrelevant folders.
+- Add pre-download dependency regression step and five CRT discovery/CLI tests; preserve strict CRT and archive integrity requirements.
+- No functional GUI, media, model, or voice changes. Windows CI rerun pending.
 ## 1.0.0-rc2 (2026-12-24)
 - Deployment: lock Gyan FFmpeg/ffprobe 9.1, whisper.cpp v1.9.2 Windows x64 CPU, multilingual small-q5_1 model; build-time SHA-256 validation, safe ZIP extraction, DLLs, notices, app-local CRT where available, generated manifest.
 - Runtime: resolve bundled tools beside executable; no default PATH reliance or runtime downloads. Explicit overrides only; integrity and inventory check, startup checks with per-component status and persistent logs.
