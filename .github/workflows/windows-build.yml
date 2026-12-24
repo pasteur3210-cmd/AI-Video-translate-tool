@@ -1,0 +1,50 @@
+name: Windows Build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install development dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Check FFmpeg for integration tests
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed" }
+            $env:PATH = "C:\ProgramData\chocolatey\bin;" + $env:PATH
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg not available" }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { throw "FFprobe not available" }
+      - name: Compile and run regression tests
+        shell: pwsh
+        run: |
+          python -m compileall -q main.py atvt scripts tests release_gate.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python main.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build GUI EXE
+        run: python -m PyInstaller --clean --noconfirm AITrainingVideo.spec
+      - name: RC release gate
+        run: python release_gate.py --dist dist
+      - name: Upload EXE folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: AITrainingVideoTool_V1.0_RC1_Windows
+          path: dist/AITrainingVideoTool/
+          if-no-files-found: error
