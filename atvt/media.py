@@ -3,6 +3,7 @@ from __future__ import annotations
 import json, os, subprocess, time, threading, queue, uuid, shutil, wave, tempfile, locale, codecs
 from pathlib import Path
 from .core import *
+from .export_options import QUALITIES, style_options, burn_filter, encoding_options, size_summary
 class Cancelled(ToolError): pass
 def decode_process(data):
     """UTF BOM / strict UTF8 first, then Windows ANSI/OEM; never mojibake UTF8 replacement first."""
@@ -144,9 +145,9 @@ def transcribe(project,ffmpeg,whisper,model,threads,runner,audio_index=0):
     project.set_track('raw',raw);project.set_track('zh',[dict(c) for c in raw])
     project.event('ASR','REVIEW',str(len(raw))+' cues')
     return raw
-def export_video(project,ffmpeg,ffprobe,runner,voice_mode,sub_lang,sub_mode,quality):
+def export_video(project,ffmpeg,ffprobe,runner,voice_mode,sub_lang,sub_mode,quality,*,destination=None,style=None,custom_crf=21):
     source=project.source(); data=project.data; info=data['media']
-    if voice_mode not in ('English','Original Chinese') or sub_mode not in ('Switchable','Burn-in','Sidecar only') or sub_lang not in ('English','Chinese','Bilingual','None') or quality not in ('Preserve','Balanced','Compact'):raise ToolError('Invalid export options.')
+    if voice_mode not in ('English','Original Chinese') or sub_mode not in ('Switchable','Burn-in','Sidecar only') or sub_lang not in ('English','Chinese','Bilingual','None') or quality not in QUALITIES:raise ToolError('Invalid export options.')
     if abs(info['start_seconds'])>.05:raise ToolError('Nonzero video start time is unsupported in this RC. Normalize source first.')
     cues=[]
     key={'English':'en_sub','Chinese':'zh','Bilingual':'bi_sub'}.get(sub_lang)
@@ -160,7 +161,12 @@ def export_video(project,ffmpeg,ffprobe,runner,voice_mode,sub_lang,sub_mode,qual
         if not info['audio']:raise ToolError('Source has no audio.')
         audio=None
         if abs(info['audio'][0]['start_seconds']-info['start_seconds'])>.05:raise ToolError('Nonzero original audio offset requires normalization first.')
-    root=project.root/'07_export'/('Run_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6]);root.mkdir()
+    selected_style=style_options(style)
+    vf,crf=encoding_options(quality,custom_crf)
+    parent=Path(destination).resolve() if destination else project.root/'07_export'
+    if not parent.is_dir():raise ToolError('Export destination does not exist. Choose an existing folder.')
+    if shutil.disk_usage(parent).free < max(100*1024*1024,source.stat().st_size*2):raise ToolError('Insufficient output disk space.')
+    root=parent/('Run_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6]);root.mkdir()
     base='Training_'+('EN' if audio else 'ZH')+'_'+sub_lang+'_'+sub_mode.replace(' ','_')+'_'+quality
     side=root/(base+'.srt'); out=root/(base+'.mp4'); temp=root/'output.partial.mp4'
     if cues:atomic(side,srt(cues))
@@ -170,25 +176,19 @@ def export_video(project,ffmpeg,ffprobe,runner,voice_mode,sub_lang,sub_mode,qual
     if soft:args+=['-i',side]
     args+=['-map',f"0:{info['video_index']}",'-map','1:a:0' if audio else f"0:{info['audio'][0]['index']}"]
     if soft:args+=['-map',f"{2 if audio else 1}:s:0"]
-    vf=[]
-    if quality!='Preserve':
-        lim=1080 if quality=='Balanced' else 720
-        vf.append(f"scale=-2:'min(ih,{lim})'")
     if burn:
-        # Controlled simple relative name avoids Windows drive colon/filter escaping.
+        # Controlled relative SRT name avoids Windows drive colon/filter escaping.
         shutil.copyfile(side,root/'burn.srt')
-        font="Microsoft JhengHei" if sub_lang in ("Chinese","Bilingual") else "Arial"
-        vf.append(f"subtitles=burn.srt:force_style='FontName={font},FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=14'")
-    transcode=bool(vf or info['codec']!='h264')
+        vf.append(burn_filter(sub_lang,selected_style))
+    transcode=bool(vf or info['codec']!='h264' or quality in ('High Quality','Custom'))
     if vf:args+=['-vf',','.join(vf)]
-    if transcode:args+=['-c:v','libx264','-crf',str(25 if quality=='Compact' else 21),'-preset','fast','-pix_fmt','yuv420p']
+    if transcode:args+=['-c:v','libx264','-crf',str(crf),'-preset','fast','-pix_fmt','yuv420p']
     else:args+=['-c:v','copy']
     if not audio:args+=['-af','apad']
     args+=['-c:a','aac','-b:a','96k' if quality=='Compact' else '128k','-metadata:s:a:0','language='+('eng' if audio else 'zho')]
     if soft:args+=['-c:s','mov_text','-metadata:s:s:0','language='+('zho' if sub_lang=='Chinese' else 'eng' if sub_lang=='English' else 'mul'),'-disposition:s:0','default']
     args+=['-t',f"{info['duration_seconds']:.6f}",'-movflags','+faststart',temp]
-    if shutil.disk_usage(root).free < max(100*1024*1024,source.stat().st_size*2):raise ToolError('Insufficient output disk space.')
-    ospec={'voice':voice_mode,'subtitle_language':sub_lang,'subtitle_mode':sub_mode,'quality':quality}
+    ospec={'voice':voice_mode,'subtitle_language':sub_lang,'subtitle_mode':sub_mode,'quality':quality,'encoding_crf':crf if transcode else None,'subtitle_style':selected_style if burn else None}
     try:
         runner.notify('Rendering MP4...')
         runner.run(args,cwd=root)
@@ -198,7 +198,7 @@ def export_video(project,ffmpeg,ffprobe,runner,voice_mode,sub_lang,sub_mode,qual
         audio_stream=next(s for s in st if s['codec_type']=='audio')
         audio_duration=float(audio_stream.get('duration',0))
         if abs(audio_duration-info['duration_seconds'])>.15:raise ToolError('Output audio duration mismatch.')
-        if quality=='Preserve' and (result['width'],result['height'])!=(info['width'],info['height']):raise ToolError('Preserve resolution mismatch.')
+        if quality in ('Preserve','High Quality','Custom') and (result['width'],result['height'])!=(info['width'],info['height']):raise ToolError('Preserve resolution mismatch.')
         runner.notify('Verifying full audio/video decode...')
         runner.run([ffmpeg,'-nostdin','-v','error','-xerror','-i',temp,'-map','0:v:0','-map','0:a:0','-f','null','-'])
         if soft:
@@ -207,9 +207,9 @@ def export_video(project,ffmpeg,ffprobe,runner,voice_mode,sub_lang,sub_mode,qual
             if len(got)!=len(cues) or any(plain(x['text'])!=plain(y['text']) or abs(x['start_ms']-y['start_ms'])>20 or abs(x['end_ms']-y['end_ms'])>20 for x,y in zip(got,cues)):raise ToolError('Embedded subtitles differ from approved track.')
         if sha(source)!=data['source_hash']:raise ToolError('Source changed during export.')
         os.replace(temp,out)
-        report=dict(status='TECHNICAL PASS - HUMAN REVIEW REQUIRED',options=ospec,source_sha256=data['source_hash'],output_sha256=sha(out),media=result,path=str(out),time=now())
+        report=dict(status='TECHNICAL PASS - HUMAN REVIEW REQUIRED',options=ospec,source_sha256=data['source_hash'],output_sha256=sha(out),media=result,path=str(out),time=now(),sizes=size_summary(source.stat().st_size,out.stat().st_size))
         write_json(root/'QA_report.json',report)
-        data['exports'].append(dict(path=str(out),status=report['status'],hash=report['output_sha256']))
+        data['exports'].append(dict(path=str(out),status=report['status'],hash=report['output_sha256'],sizes=report['sizes']))
         project.save();project.event('EXPORT','TECHNICAL PASS',base);return out
     except Exception as e:
         write_json(root/'QA_report.json',dict(status='FAIL',reason=str(e),options=ospec));raise
@@ -237,3 +237,28 @@ def preview_range(project,ffmpeg,runner,start_ms,end_ms,english=False,subtitle_t
     if clip:args+=['-map',f"{2 if english else 1}:s:0",'-c:s','mov_text','-disposition:s:0','default']
     args+=['-t',str((b-a)/1000),'-c:v','libx264','-preset','ultrafast','-crf','24','-pix_fmt','yuv420p','-c:a','aac',out]
     runner.run(args);return out
+
+def preview_subtitle_style(project,ffmpeg,runner,sub_lang,quality,start_s,style,custom_crf=21):
+    """Real 10-second silent video preview; no changes to approvals or export history."""
+    if sub_lang not in ('English','Chinese','Bilingual'):raise ToolError('Select a subtitle language for the preview.')
+    key={'English':'en_sub','Chinese':'zh','Bilingual':'bi_sub'}[sub_lang]
+    rows=validate(project.data[key],project.duration)
+    start=int(start_s*1000)
+    if not 0<=start<project.duration:raise ToolError('Preview start is outside the video.')
+    end=min(start+10000,project.duration)
+    clip=[dict(c,start_ms=max(start,c['start_ms'])-start,end_ms=min(end,c['end_ms'])-start)
+          for c in rows if c['start_ms']<end and c['end_ms']>start]
+    if not clip:raise ToolError('No subtitles in the selected 10-second window. Choose another start time.')
+    src=project.source();vf,crf=encoding_options(quality,custom_crf);vf.append(burn_filter(sub_lang,style))
+    parent=project.root/'verification'/'previews';parent.mkdir(exist_ok=True,parents=True)
+    root=parent/('style_'+uuid.uuid4().hex[:8]);root.mkdir()
+    out=root/'style_preview.mp4'
+    try:
+        atomic(root/'burn.srt',srt(clip))
+        runner.run([ffmpeg,'-nostdin','-y','-v','error','-ss',str(start/1000),'-i',src,
+                    '-map',f"0:{project.data['media']['video_index']}",'-an','-t',str((end-start)/1000),
+                    '-vf',','.join(vf),'-c:v','libx264','-crf',str(crf),'-preset','fast','-pix_fmt','yuv420p',out],cwd=root)
+        return out
+    except Exception:
+        shutil.rmtree(root)
+        raise

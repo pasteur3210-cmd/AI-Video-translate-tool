@@ -19,6 +19,7 @@ copy /Y deployment\tools_manifest.json dist\AITrainingVideoTool\ >nul || exit /b
 copy /Y README.md dist\AITrainingVideoTool\ >nul || exit /b 1
 copy /Y docs\WINDOWS_UAT_CN.md dist\AITrainingVideoTool\ >nul || exit /b 1
 copy /Y docs\OPERATION_CN.md dist\AITrainingVideoTool\ >nul || exit /b 1
+copy /Y docs\OPERATION_CN.html dist\AITrainingVideoTool\ >nul || exit /b 1
 python scripts\verify_bundle.py dist\AITrainingVideoTool --smoke || exit /b 1
 python release_gate.py --dist dist || exit /b 1
 echo Build completed. Windows UAT still required.

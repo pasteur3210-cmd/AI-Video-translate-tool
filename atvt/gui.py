@@ -11,6 +11,7 @@ from .voice import *
 from .translation import approved_api
 from .dependencies import Dependencies, environment_check, choose_voice
 from .ui_layout import place, scroll_text, literal_replace
+from .export_options import DEFAULT_STYLE, LEGACY_STYLE, QUALITIES, style_options
 
 CONFIG=Path(os.environ.get('LOCALAPPDATA',str(Path.home()))) / 'AITrainingVideoTool' / 'settings.json'
 def open_local(path):
@@ -25,7 +26,7 @@ class App:
         self.project=None;self.lock=None;self.running=False;self.runner=None;self.events=queue.Queue();self.controls=[]
         try:self.config=read_json(CONFIG) if CONFIG.is_file() else {}
         except (OSError,ValueError):self.config={}
-        self.vars={};self.deploy=Dependencies();self.voice_info={}
+        self.vars={};self.subtitle_style=dict(DEFAULT_STYLE);self.deploy=Dependencies();self.voice_info={}
         self.status=tk.StringVar(value='Checking deployed tools...')
         self.environment_status=tk.StringVar(value='Environment: CHECKING')
         self.header=tk.StringVar(value='No project loaded')
@@ -113,7 +114,7 @@ class App:
             while True:
                 kind,payload=self.events.get_nowait()
                 if kind=='progress':self.status.set(payload);continue
-                self.running=False;self.progress.stop();self.cancel_btn.configure(state='disabled')
+                self.running=False;self.progress.stop();self.progress.configure(value=0);self.cancel_btn.configure(state='disabled')
                 for b in self.controls:b.configure(state='normal')
                 if kind=='error':
                     if self.environment_status.get()=='Environment: CHECKING':self.environment_status.set('Environment: CHECK FAILED')
@@ -129,13 +130,18 @@ class App:
     def cancel(self):
         if self.runner:self.runner.cancel.set();self.status.set('Cancellation requested. Waiting for current operation to stop.')
     def acquire(self,p):
+        selected_style=style_options(p.data.get('subtitle_style',DEFAULT_STYLE))
         lock=p.root/'.project.lock'
         if self.lock==lock:return
         try:
             fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
             with os.fdopen(fd,'w') as f:f.write(str(os.getpid()))
-        except FileExistsError:raise ToolError('Project is locked. If previous app crashed, close all copies before manually removing .project.lock.')
+        except FileExistsError:
+            raise ToolError(f'Project is locked:\n{lock}\nClose ALL copies of the tool first. Only if the lock remains after every copy has closed, remove this .project.lock and reopen. Never remove a live lock.')
         self.release_lock();self.lock=lock;self.project=p
+        self.subtitle_style=selected_style;self.update_style_label()
+        self.estimate_label.set('')
+        for k,val in [('source',p.data['source']),('new_model',p.data['model']),('workflow',p.data['workflow']),('title',p.data['title']),('export_destination','')]:self.v(k).set(val)
     def release_lock(self):
         if self.lock:self.lock.unlink(missing_ok=True);self.lock=None
     def close(self):
@@ -143,6 +149,11 @@ class App:
             messagebox.showinfo(APP_NAME,'Cancel the current job and wait before closing.');return
         self.release_lock();self.root.destroy()
     def save(self):self.require().save();self.status.set('Project saved.')
+    def save_as(self):
+        p=self.require();parent=filedialog.askdirectory(title='Choose parent folder for independent project copy')
+        if not parent:return
+        if not messagebox.askyesno(APP_NAME,'Copy working tracks, approvals, voice and logs to a NEW project? Previous exported movies and final approvals remain in the original folder. The source video is not duplicated.'):return
+        self.start('Copy project',lambda r:p.copy_as(parent,r.check),self.acquire)
     def open_folder(self):open_local(self.require().root)
     def open_project(self):
         p=filedialog.askopenfilename(filetypes=[('Project JSON','project.json')])
@@ -153,7 +164,7 @@ class App:
         self.line(f,'Model','new_model','OPH-4941');self.line(f,'Workflow','workflow','FQC');self.line(f,'Project Title','title','Training')
         self.line(f,'Source video','source',browse='video');self.line(f,'Projects folder','parent',str(Path.home()/'AITrainingVideoProjects'),browse='dir')
         r=self.strip(f);self.btn(r,'Create Project',self.new_project);self.btn(r,'Open Existing',self.open_project);self.btn(r,'Preview Source',lambda:open_local(self.require().data['source']));self.btn(r,'Export Profile',self.export_profile);self.btn(r,'Import Profile',self.import_profile)
-        self.btn(self.strip(f),'Relink Source',self.relink_source)
+        r=self.strip(f);self.btn(r,'Relink Source',self.relink_source);self.btn(r,'Save Project As',self.save_as)
         self.media_label=tk.StringVar(value='');ttk.Label(f,textvariable=self.media_label,wraplength=1050,justify='left').pack(anchor='w',pady=14)
     def relink_source(self):
         p=self.require();name=filedialog.askopenfilename(filetypes=[('Video','*.mp4 *.mov *.mkv')])
@@ -432,8 +443,11 @@ class App:
     def build_timeline(self):
         f=self.pages['Timeline'];self.note(f,'Edit English display cues separately from narration. Auto timing is approximate; preview and approve. Chinese and bilingual tracks can be exported separately.')
         r=self.strip(f);self.btn(r,'Import English Subtitle SRT',self.import_sub);self.btn(r,'Auto Split / Align',self.auto_sub);self.btn(r,'Edit Selected',lambda:self.edit('en_sub'));self.btn(r,'Split Selected',lambda:self.split('en_sub'));self.btn(r,'Merge Next',lambda:self.merge('en_sub'));r=self.strip(f);self.btn(r,'Approve English Subtitles',lambda:self.approve('en_sub'));self.btn(r,'Preview Range',lambda:self.preview('en_sub'))
-        pane=ttk.Panedwindow(f,orient=tk.VERTICAL);pane.pack(fill='both',expand=True)
-        a=ttk.Labelframe(pane,text='English display timeline');b=ttk.Labelframe(pane,text='Bilingual display timeline');pane.add(a,weight=2);pane.add(b,weight=1)
+        self.timeline_label=tk.StringVar(value='No subtitles loaded')
+        ttk.Label(f,textvariable=self.timeline_label).pack(anchor='w',pady=3)
+        self.timeline_tabs=ttk.Notebook(f);self.timeline_tabs.pack(fill='both',expand=True)
+        a=ttk.Frame(self.timeline_tabs,padding=4);b=ttk.Frame(self.timeline_tabs,padding=4)
+        self.timeline_tabs.add(a,text='English display timeline');self.timeline_tabs.add(b,text='Bilingual display timeline')
         self.tree(a,'en_sub')
         r=self.strip(b);self.btn(r,'Create Bilingual Draft',self.create_bilingual);self.btn(r,'Edit Bilingual',lambda:self.edit('bi_sub'));self.btn(r,'Approve Bilingual',lambda:self.approve('bi_sub'))
         self.tree(b,'bi_sub')
@@ -443,25 +457,82 @@ class App:
         self.start('Render range preview',lambda r:preview_range(p,ff,r,c['start_ms'],c['end_ms'],english,key if key in ('zh','en_sub','bi_sub') else None),open_local)
     def import_sub(self):
         p=self.require();name=filedialog.askopenfilename(filetypes=[('SubRip','*.srt')])
-        if name:p.set_track('en_sub',associate(parse_srt(name),p.data['blocks']));self.refresh()
+        if name:p.set_track('en_sub',associate(parse_srt(name),p.data['blocks']));self.refresh();self.timeline_tabs.select(0)
     def auto_sub(self):
         p=self.require()
         if not p.approved('blocks'):raise ToolError('Approve narration first.')
         ends=(p.data.get('voice') or {}).get('actual_ends',{})
-        p.set_track('en_sub',make_subtitles(p.data['blocks'],ends));self.refresh()
+        if p.data['en_sub'] and not messagebox.askyesno(APP_NAME,'Replace the existing English subtitle timeline? Approval will be reset.'):return
+        p.set_track('en_sub',make_subtitles(p.data['blocks'],ends));self.refresh();self.timeline_tabs.select(0)
+        msg=f"Created {len(p.data['en_sub'])} English subtitle cues. Preview and approve before export."
+        self.status.set(msg);messagebox.showinfo(APP_NAME,msg)
     def create_bilingual(self):
         p=self.require()
         if not p.approved('en_sub') or not p.approved('zh'):raise ToolError('Approve English and Chinese subtitles first.')
-        p.set_track('bi_sub',bilingual(p.data['en_sub'],p.data['zh']));self.refresh()
+        p.set_track('bi_sub',bilingual(p.data['en_sub'],p.data['zh']));self.refresh();self.timeline_tabs.select(1)
     def build_export(self):
         f=self.pages['Export & QA'];self.note(f,'Audio, subtitle language, subtitle mode and compression are separate. Source picture stays unchanged in Preserve + switchable mode when compatible.')
-        self.line(f,'Audio','audio_mode','English',choices=['English','Original Chinese']);self.line(f,'Subtitle Language','sub_lang','English',choices=['English','Chinese','Bilingual','None']);self.line(f,'Subtitle Mode','sub_mode','Switchable',choices=['Switchable','Burn-in','Sidecar only']);self.line(f,'Video Quality','quality','Preserve',choices=['Preserve','Balanced','Compact'])
-        r=self.strip(f);self.btn(r,'Render & Verify MP4',self.export);self.btn(r,'Play Latest Export',self.play_export);self.btn(r,'Approve Latest Final',self.approve_final);self.btn(r,'Open Project Folder',self.open_folder)
+        r=self.strip(f);self.btn(r,'Render & Verify MP4',self.export);self.btn(r,'Play Latest Export',self.play_export);self.btn(r,'Approve Latest Final',self.approve_final)
+        r=self.strip(f);self.btn(r,'Open Project Folder',self.open_folder);self.btn(r,'Open Export Folder',lambda:open_local(Path(self.latest()[1]['path']).parent))
+        self.line(f,'Audio','audio_mode','English',choices=['English','Original Chinese']);self.line(f,'Subtitle Language','sub_lang','English',choices=['English','Chinese','Bilingual','None']);self.line(f,'Subtitle Mode','sub_mode','Switchable',choices=['Switchable','Burn-in','Sidecar only']);self.line(f,'Video Quality','quality','Preserve',choices=QUALITIES)
+        self.line(f,'Custom CRF (16–30)','custom_crf','21',choices=[str(n) for n in range(16,31)])
+        self.line(f,'Export destination (optional)','export_destination','',browse='dir')
+        self.note(f,'Blank destination = project/07_export. Each run creates a new folder. Custom CRF applies only to Custom quality; lower values mean higher quality / usually larger files.')
+        r=self.strip(f);self.btn(r,'Subtitle Style',self.edit_style);self.btn(r,'Preview Subtitle Style',self.style_preview);self.btn(r,'Use Project Destination',lambda:self.v('export_destination').set(''))
+        self.estimate_label=tk.StringVar();ttk.Label(f,textvariable=self.estimate_label,wraplength=1050).pack(anchor='w',pady=2)
+        for k in ('sub_lang','sub_mode','quality','custom_crf','audio_mode'):self.v(k).trace_add('write',lambda *_:self.estimate_label.set(''))
+        self.style_label=tk.StringVar();ttk.Label(f,textvariable=self.style_label,wraplength=1050).pack(anchor='w',pady=3);self.update_style_label()
         self.export_label=tk.StringVar();ttk.Label(f,textvariable=self.export_label,wraplength=1050,justify='left').pack(anchor='w',pady=12)
+    def update_style_label(self):
+        s=self.subtitle_style
+        self.style_label.set(f"Burn-in only: {s['font']} / {s['color']} / size {s['size']} / outline {s['outline']} / {s['position']} / background opacity {s['background']}%")
+    def edit_style(self):
+        win=self.dialog('Burn-in Subtitle Style');values={}
+        footer=ttk.Frame(win,padding=8);footer.pack(side='bottom',fill='x')
+        def preset(data):
+            for k,v in data.items():values[k].set(str(v))
+        def apply():
+            try:
+                self.subtitle_style=style_options({k:int(v.get()) if k in ('size','outline','shadow','margin','background') else v.get() for k,v in values.items()})
+                if self.project:self.project.data['subtitle_style']=dict(self.subtitle_style);self.project.save()
+                self.estimate_label.set('');self.update_style_label();win.destroy()
+            except Exception as e:messagebox.showerror(APP_NAME,str(e),parent=win)
+        ttk.Button(footer,text='Apply',command=apply).pack(side='right')
+        ttk.Button(footer,text='Cancel',command=win.destroy).pack(side='right',padx=4)
+        ttk.Button(footer,text='RC6 Style',command=lambda:preset(LEGACY_STYLE)).pack(side='left')
+        ttk.Button(footer,text='RC7 Default',command=lambda:preset(DEFAULT_STYLE)).pack(side='left',padx=4)
+        body=ttk.Frame(win,padding=8);body.pack(fill='both',expand=True)
+        canvas=tk.Canvas(body,highlightthickness=0);bar=ttk.Scrollbar(body,orient='vertical',command=canvas.yview)
+        canvas.configure(yscrollcommand=bar.set);bar.pack(side='right',fill='y');canvas.pack(side='left',fill='both',expand=True)
+        f=ttk.Frame(canvas);wid=canvas.create_window((0,0),window=f,anchor='nw')
+        f.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')));canvas.bind('<Configure>',lambda e:canvas.itemconfigure(wid,width=e.width))
+        for k,label,choices in [('font','Font',['Auto','Arial','Segoe UI','Microsoft JhengHei']),('color','Text color',['White','Yellow']),('size','Font size',range(10,27)),('outline','Outline',range(4)),('shadow','Shadow',range(3)),('margin','Vertical margin',range(4,61)),('position','Position',['Bottom','Top']),('background','Background opacity %',range(0,81,10))]:
+            row=ttk.Frame(f);row.pack(fill='x',pady=3);ttk.Label(row,text=label,width=22).pack(side='left')
+            val=tk.StringVar(value=str(self.subtitle_style[k]));values[k]=val
+            ttk.Combobox(row,textvariable=val,values=[str(x) for x in choices],state='readonly').pack(side='left',fill='x',expand=True)
+        ttk.Label(f,text='0% background = outline only. Nonzero opacity = subtitle box. Preview on actual video.',wraplength=450).pack(anchor='w',pady=6)
+        win.bind('<Control-Return>',lambda e:apply());win.wait_window()
+    def style_preview(self):
+        from tkinter import simpledialog
+        p=self.require()
+        if self.v('sub_mode').get()!='Burn-in':raise ToolError('Select Burn-in first. Other modes use player subtitle styling.')
+        ff,_=self.tools()
+        start=simpledialog.askfloat('Preview Subtitle Style','Start time in seconds (renders up to 10 seconds, silent video):',initialvalue=0,minvalue=0,maxvalue=p.duration/1000,parent=self.root)
+        if start is None:return
+        lang=self.v('sub_lang').get();quality=self.v('quality').get();style=dict(self.subtitle_style);crf=int(self.v('custom_crf').get())
+        def done(out):
+            length=min(10,p.duration/1000-start)
+            estimate=(out.stat().st_size/length+(96000 if quality=='Compact' else 128000)/8)*p.duration/1000
+            self.estimate_label.set(f'Sample-based estimate: ~{estimate/1e6:.1f} MB (10-second or shorter silent preview + nominal audio; not a target or guarantee).')
+            open_local(out)
+        self.start('Render subtitle style preview',lambda r:preview_subtitle_style(p,ff,r,lang,quality,start,style,crf),done)
     def export(self):
         p=self.require();ff,fp=self.tools()
         opts=[self.v(k).get() for k in ('audio_mode','sub_lang','sub_mode','quality')]
-        self.start('Export / technical verification',lambda r:export_video(p,ff,fp,r,*opts))
+        dest=self.v('export_destination').get().strip() or None
+        style=dict(self.subtitle_style);crf=int(self.v('custom_crf').get())
+        self.start('Export / technical verification',lambda r:export_video(p,ff,fp,r,*opts,destination=dest,style=style,custom_crf=crf),
+                   lambda out:messagebox.showinfo(APP_NAME,'Technical verification PASS. Play Latest Export and review before approval.\n'+str(out)))
     def latest(self):
         p=self.require()
         if not p.data['exports']:raise ToolError('No exported film.')
@@ -540,4 +611,17 @@ class App:
                 t.insert('','end',iid=x['id'],values=(x['id'],tc(x['start_ms']),tc(x['end_ms']),plain(x['text']),status))
             if sel and t.exists(sel[0]):t.selection_set(sel[0])
         v=d.get('voice');self.voice_label.set('No current English voice' if not v else f"{v['name']} | {'APPROVED' if v['reviewed'] else 'LISTEN & REVIEW'} | {v['master']}")
-        self.export_label.set('\n'.join(e['status']+'\n'+e['path'] for e in d['exports'][-3:]))
+        self.timeline_label.set(f"English: {len(d['en_sub'])} cues | Bilingual: {len(d['bi_sub'])} cues")
+        src=Path(d['source'])
+        try:source_bytes=src.stat().st_size;source_size=f'{source_bytes/1e6:.2f} MB'
+        except OSError:source_bytes=0;source_size='Missing or inaccessible'
+        out=f"Source size: {source_size}"
+        if d['exports']:
+            e=d['exports'][-1];out+='\n'+e['status']+'\n'+e['path']
+            target=Path(e['path'])
+            try:
+                m=target.stat().st_size
+                out+=f'\nOutput: {m/1e6:.2f} MB'
+                if source_bytes:out+=f' | Size change: {100*(1-m/source_bytes):.2f}% reduction'
+            except OSError:out+='\nExport file is missing or inaccessible.'
+        self.export_label.set(out)

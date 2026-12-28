@@ -1,4 +1,11 @@
 # Changelog
+
+## 1.0.0-rc7 (2026-12-24)
+- Preserve RC6 dependency lock, Whisper staging, SAPI COM, narration timing/cache, approval logic, schema 1 and existing export modes.
+- Independent Save Project As (tracks, approvals, voice, logs; prior final exports remain at source); optional per-project-session export destination and Open Export Folder. No automatic deletion of project locks.
+- Separate timeline tabs, cue counts and explicit auto-align completion; confirm replacement.
+- Burn-in style controls, RC6 preset, real silent 10-second preview, sample-based size estimate; High Quality and Custom CRF, source/output bytes in QA.
+- Detailed Chinese operation guide including RC6 regression and new project workflow. Windows RC7 compilation and on-device UAT remain pending.
 ## 1.0.0-rc6 (2026-12-24)
 - Fix Windows test path identity: short 8.3 and resolved long alias denote the same file. Use samefile, explicitly reject a different file with identical bytes, and verify relink/reopen/hash failure. Audit directory versus path equality in regression tests and private fixture script.
 - Add early source identity and COM regression step before offline dependencies download. RC5 runtime functionality and locks remain unchanged; Windows actual RC6 CI remains pending.

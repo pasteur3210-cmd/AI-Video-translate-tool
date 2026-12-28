@@ -185,6 +185,33 @@ class Project:
         obj=cls(file.parent,data)
         for k in ('raw','zh','blocks','en_sub','bi_sub'):validate(data[k],obj.duration,allow_empty=True)
         return obj
+    def copy_as(self,parent,check=lambda:None):
+        """Independent working copy; keep approved tracks/voice, not final export approvals."""
+        parent=Path(parent).resolve()
+        if parent==self.root or self.root in parent.parents:
+            raise ToolError('Choose a folder outside the current project.')
+        parent.mkdir(parents=True,exist_ok=True)
+        slug=re.sub(r'[^A-Za-z0-9_-]+','_',self.data['model']+'_'+self.data['title']).strip('_')[:75] or 'Project'
+        target=parent/(slug+'_'+uuid.uuid4().hex[:8])
+        target.mkdir()
+        try:
+            def copy_file(src,dst):
+                check()
+                return shutil.copy2(src,dst)
+            for folder in FOLDERS:
+                check()
+                if folder=='07_export' or not (self.root/folder).is_dir():
+                    (target/folder).mkdir()
+                else:shutil.copytree(self.root/folder,target/folder,copy_function=copy_file)
+            data=json.loads(json.dumps(self.data))
+            data.update(project_id=uuid.uuid4().hex,version=VERSION,exports=[],created=now(),
+                        copied_from={'project_id':self.data['project_id'],'path':str(self.root)})
+            obj=Project(target,data);obj.save();check()
+            obj.event('PROJECT','COPY','Working copy; previous exports remain in original project.')
+            return obj
+        except Exception:
+            shutil.rmtree(target)
+            raise
     @property
     def duration(self): return self.data['media']['duration_ms']
     def save(self):
