@@ -209,7 +209,7 @@ def export_video(project,ffmpeg,ffprobe,runner,voice_mode,sub_lang,sub_mode,qual
         os.replace(temp,out)
         report=dict(status='TECHNICAL PASS - HUMAN REVIEW REQUIRED',options=ospec,source_sha256=data['source_hash'],output_sha256=sha(out),media=result,path=str(out),time=now(),sizes=size_summary(source.stat().st_size,out.stat().st_size))
         write_json(root/'QA_report.json',report)
-        data['exports'].append(dict(path=str(out),status=report['status'],hash=report['output_sha256'],sizes=report['sizes']))
+        data['exports'].append(dict(path=str(out),status=report['status'],hash=report['output_sha256'],sizes=report['sizes'],options=ospec))
         project.save();project.event('EXPORT','TECHNICAL PASS',base);return out
     except Exception as e:
         write_json(root/'QA_report.json',dict(status='FAIL',reason=str(e),options=ospec));raise

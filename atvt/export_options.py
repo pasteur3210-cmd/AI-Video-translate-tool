@@ -21,7 +21,9 @@ def burn_filter(language,style=None):
     color='&H00FFFFFF' if s['color']=='White' else '&H0000FFFF'
     # ASS alpha: 00 opaque, FF transparent. 0% background = outline only.
     alpha=round(255*(1-s['background']/100))
-    align=2 if s['position']=='Bottom' else 8
+    # FFmpeg subtitles force_style writes libass's internal SSA bit-coded
+    # Alignment (not ASS event-tag alignment). 6 = top-center; 8 = middle-left.
+    align=2 if s['position']=='Bottom' else 6
     border=3 if s['background'] else 1
     return ("subtitles=burn.srt:force_style='"
             f"FontName={font},FontSize={s['size']},PrimaryColour={color},"
@@ -40,3 +42,27 @@ def encoding_options(quality,custom_crf=21):
 def size_summary(source_bytes,output_bytes):
     return {'source_bytes':source_bytes,'output_bytes':output_bytes,
             'reduction_percent':round(100*(1-output_bytes/source_bytes),2) if source_bytes else None}
+
+
+def latest_export_options(record):
+    """Describe the completed run independently of any unrendered UI choice."""
+    from pathlib import Path
+    from .core import read_json
+    options=record.get('options')
+    if not isinstance(options,dict):
+        try:
+            report=read_json(Path(record['path']).parent/'QA_report.json')
+            if report.get('output_sha256')==record.get('hash') and record.get('hash'):
+                options=report.get('options')
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            pass
+    if not isinstance(options,dict):
+        return 'Actual export settings unavailable (older run or missing QA report).'
+    crf=options.get('encoding_crf')
+    summary=(f"Actual: {options.get('voice','Unknown')} audio | {options.get('subtitle_language','Unknown')} subtitles | "
+             f"{options.get('subtitle_mode','Unknown')} | {options.get('quality','Unknown')} | "
+             + ('Video stream copied' if crf is None else f'CRF {crf}'))
+    s=options.get('subtitle_style')
+    if isinstance(s,dict):
+        summary+=f" | Style: {s.get('position','?')}, size {s.get('size','?')}, outline {s.get('outline','?')}"
+    return summary

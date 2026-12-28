@@ -1,14 +1,14 @@
-# AI Training Video Tool V1.0 RC7 逐步操作手冊
+# AI Training Video Tool V1.0 RC8 逐步操作手冊
 
-適用 Windows 11，英文介面；更新日期 2026-12-24。以已人工驗收的 RC6 為基礎。RC7 是供 GitHub 組譯的候選版，須完成新的 Windows 驗證後放行。第一次建議逐一點選頁籤，不要一開始使用 Run Next Stage 自動往下跑。
+適用 Windows 11，英文介面；更新日期 2026-12-28。以已人工驗收的 RC7 為基礎。RC8 是供 GitHub 組譯的候選版，須完成新的 Windows 驗證後放行。第一次建議逐一點選頁籤，不要一開始使用 Run Next Stage 自動往下跑。
 
 ## 01｜新版組譯及安裝（只需一次）
-1. 保留 RC6 EXE 完整資料夾、原始 MP4、已驗收影片及完整 Project 備份。不要覆蓋 RC6。
+1. 保留 RC7 EXE 完整資料夾、原始 MP4、已驗收影片及完整 Project 備份。不要覆蓋 RC7。
 2. 解壓 Clean GitHub Upload ZIP，沿用原本 private repository（不需新建）。先備份舊版程式碼或建立 Git tag，再用這次 ZIP 的內容更新 repository 根目錄。含隱藏的 .github 資料夾。勿只把 ZIP 上傳，也勿將 Complete Package 或工廠影片放入 GitHub。
 3. Actions → Windows Build → Run workflow（或 push main/master 自動觸發）。等全部步驟呈綠色 PASS；若失敗先提供完整 failing step log。
-4. 下載 AITrainingVideoTool_V1.0_RC7_Windows artifact，完整解壓至新的資料夾，例如 D:\AITrainingVideoTool_RC7。
+4. 下載 AITrainingVideoTool_V1.0_RC8_Windows artifact，完整解壓至新的資料夾，例如 D:\AITrainingVideoTool_RC8。
 5. 保留 AITrainingVideoTool.exe、_internal、tools、models、THIRD_PARTY_NOTICES、tools_manifest.json 在同一層。不可單獨移出 EXE。
-6. 雙擊 AITrainingVideoTool.exe；標題應顯示 1.0.0-rc7。操作電腦不用另裝 Python、FFmpeg、Whisper，也不用改 PowerShell Execution Policy。編譯主機負責下載及驗證固定版本依賴。
+6. 雙擊 AITrainingVideoTool.exe；標題應顯示 1.0.0-rc8。操作電腦不用另裝 Python、FFmpeg、Whisper，也不用改 PowerShell Execution Policy。編譯主機負責下載及驗證固定版本依賴。
 
 ## 02｜檢查環境 Settings & Logs
 1. 啟動後等待右上 Environment: READY。若出現 BLOCKED，先進 Settings & Logs。
@@ -17,20 +17,20 @@
 4. 按 Check Dependencies，等待結果視窗，確認全部 READY。若失敗，展開下方列表並用 Open Environment Logs。
 5. RC6 已改用 Windows 原生 SAPI COM；Zira 不出現時到 Narration → Check Installed Voices。只使用實際已安裝語音；公司政策或語音包問題請 IT 協助，不修改 PowerShell 安全設定。
 
-## 03｜RC6 升級驗證：不要重做既有成果
-1. 關閉 RC4、RC6、RC7 等所有程式副本，先將整個已驗收 RC6 Project 資料夾複製到安全備份。
-2. RC7 → Open Project → 選你準備測試的備份中的 project.json。不要選程式資料夾的 tools_manifest.json。
+## 03｜RC7 升級驗證：不要重做既有成果
+1. 關閉 RC4、RC6、RC7、RC8 等所有程式副本，先將整個已驗收 RC7 Project 資料夾複製到安全備份。
+2. RC8 → Open Project → 選你準備測試的備份中的 project.json。不要選程式資料夾的 tools_manifest.json。
 3. Project is locked 表示已有鎖。若確定所有程式都已關閉且是上次異常留下的 .project.lock，才在該測試專案內刪除這個鎖，再開啟；勿刪 project.json，勿刪正在使用的鎖。
-4. 到 Project 檢查 Model、Source、Duration（OPH-4941 00:03:56,167）、實際 Project 路徑。原片移動時按 Relink Source，指定完全相同的 MP4；SHA-256 不符則禁止。
-5. 按 Save Project As，挑另一個工作資料夾的父目錄，例如 D:\AIProjects。按 Yes 確認。程式另建一個帶隨機識別碼的新專案，並切換至新專案。中文、英文、核准狀態、語音及快取會保留；舊成品與舊 Final 核准留在原專案，不會複製到新專案。原始 MP4 仍引用原位置，不必重複存一份。
+4. 到 Project 檢查 Model、Source video (original)、Current project folder、Duration（OPH-4941 00:03:56,167）、實際 Project 路徑。原片移動時按 Relink Source，指定完全相同的 MP4；SHA-256 不符則禁止。
+5. 按 Save Project As，挑另一個工作資料夾的父目錄，例如 D:\AIProjects。按 Yes 確認。程式另建一個帶隨機識別碼的新專案，並切換至新專案。中文、英文、核准狀態、語音及快取會保留；舊成品與舊 Final 核准留在原專案，不會複製到新專案。原始 MP4 仍引用原位置，不必重複存一份。Current project folder 顯示新專案的實際路徑；New project parent folder 只用於 Create Project，並非目前專案路徑。
 6. Review 確認校正過的繁體字幕，Translation 確認英文，Narration 確認已完成語音、Timeline 確認原字幕仍在。若都 APPROVED，不要重跑 Whisper、Generate / Fit All、Auto Split / Align。
 7. 直接到第 10 節設定字幕外觀、第 11 節選輸出目錄並重新匯出。若用的是 RC4 備份，依尚未核准的頁面繼續（例如 Translation 起步）。
 
 ## 04｜新專案：Project（已有專案可略過）
-1. 建議資料夾分開：D:\AITrainingVideoTool_RC7 放工具，D:\TrainingSource 放原始 MP4，D:\AIProjects 放專案，D:\TrainingExport 放成品。不需要限制 D 槽；中文及空格路徑已設計支援，仍須實際 Windows 驗證。
+1. 建議資料夾分開：D:\AITrainingVideoTool_RC8 放工具，D:\TrainingSource 放原始 MP4，D:\AIProjects 放專案，D:\TrainingExport 放成品。不需要限制 D 槽；中文及空格路徑已設計支援，仍須實際 Windows 驗證。
 2. Project 填 Model（例如 OPH-4941）、Workflow（FQC）、Project Title（Training）。
-3. Source video → Browse 選有中文旁白的原始 MP4；Projects folder → Browse 選專案父目錄。
-4. 按 Create Project，等待建立完成。上方出現機種與標題；下方有 Project 路徑、Source、Duration、解析度及音軌數。Preview Source 可播放原片。
+3. Source video → Browse 選有中文旁白的原始 MP4；New project parent folder → Browse 選專案父目錄。
+4. 按 Create Project，等待建立完成。上方出現機種與標題；Current project folder 顯示實際路徑，下方有 Project 路徑、Source、Duration、解析度及音軌數。Preview Source 可播放原片。
 5. 按 Save Project。日後 Open Project 選該專案的 project.json；不是重新 Create。
 6. Export Profile / Import Profile 可重用同機種的術語表，不會把舊影片內容帶入新專案。
 
@@ -66,7 +66,7 @@
 
 ## 08｜Narration：英文女生旁白
 1. 進 Narration → Check Installed Voices，Voice 選 Microsoft Zira Desktop（常用美式英文女聲）。
-2. 按 Test Voice，用 Windows 播放器確認聲音。在 RC6 已確認正常的機器，RC7 不需另裝語音或更改執行政策。
+2. 按 Test Voice，用 Windows 播放器確認聲音。在 RC6 已確認正常的機器，RC8 不需另裝語音或更改執行政策。
 3. Maximum SAPI rate = 4；Maximum tempo multiplier = 1.15（初次維持預設，上限而非所有段固定倍速）。
 4. 按 Generate / Fit All，逐段嘗試自然語速、必要時加速，自動測量與原畫面時間對齊。等待 Voice generation completed。
 5. 按 Open Timing Report（05_voice\voice_timing.csv）。PASS 表示時間檢查通過；REVIEW SPEED 表示用了加速需聽審；NEEDS EDIT / 超時需修改英文稿，不能剪斷字詞。
@@ -75,19 +75,19 @@
 8. 語音輸出 05_voice/english_master.wav、english.mp3、segments/ 與 timing CSV。注意不要用文字稿替代 WAV 匯入。
 
 ## 09｜Timeline：英文顯示字幕（與旁白分開）
-1. 進 Timeline。按 Auto Split / Align（需旁白已核准；有已生成語音時會參考實際結束點）。已有字幕會詢問是否更換，若要保留原核准選 No。
-2. RC7 顯示完成視窗及產生幾段 English subtitle cues，按 OK；英文表格在 English display timeline 分頁，與 Bilingual display timeline 分開，不再共用上下狹窄表格。
+1. 進 Timeline。深藍底白字是目前選取頁籤，淺藍灰底深色字是未選取頁籤；主頁籤與英文／雙語子頁籤一致。按 Auto Split / Align（需旁白已核准；有已生成語音時會參考實際結束點）。已有字幕會詢問是否更換，若要保留原核准選 No。
+2. RC8 顯示完成視窗及產生幾段 English subtitle cues，按 OK；英文表格在 English display timeline 分頁，與 Bilingual display timeline 分開，不再共用上下狹窄表格。
 3. 選列檢查 Start / End 及 Text；例如旁白 00:00:00–00:00:08.200 而語音實際結束於 00:00:05.953，字幕可依語音實際結束縮短。自動時間僅近似。
 4. Edit Selected / Split Selected / Merge Next 修改顯示文字與時間；不要改錯 Narration ID 或與下一段重疊。Preview Range 可播放該段（外部播放器；可切換字幕可能需打開播放器字幕功能）。
 5. 已有最終英文字幕 SRT 時，可按 Import English Subtitle SRT 替代 Auto Split / Align。這不是 Translation 匯入旁白的同一個功能。
 6. 確認字幕、畫面和語音對齊後按 Approve English Subtitles → Yes。若只改顯示字幕，重新核准字幕即可，無需重配音。
 7. 需要雙語：先核准中文及英文字幕，按 Bilingual display timeline 分頁 → Create Bilingual Draft → Edit Bilingual 檢查重複中文、段落及時間 → Approve Bilingual。
 
-## 10｜Export & QA：字幕樣式（RC7 新功能）
+## 10｜Export & QA：字幕樣式（含 RC8 定位修正）
 1. 進 Export & QA。Audio 選 English；Subtitle Language 選 English；Subtitle Mode 選 Burn-in。Windows 內建播放器可直接看永久字幕，不用開啟額外字幕。
-2. 按 Subtitle Style。RC7 Default 是 Auto 字型、白字、Font size 14、Outline 1、Shadow 0、Vertical margin 10、Bottom、Background opacity 0%。RC6 Style 可還原舊外觀參數（18/2/1/14）。
+2. 按 Subtitle Style。RC8 Default 是 Auto 字型、白字、Font size 14、Outline 1、Shadow 0、Vertical margin 10、Bottom、Background opacity 0%。RC6 Style 可還原舊外觀參數（18/2/1/14）。
 3. Font 可選 Auto、Arial、Segoe UI、Microsoft JhengHei；中文或雙語建議 Auto（微軟正黑體，取決於系統實際字型）。Text color 選 White 或 Yellow。
-4. Font size 調整 10～26（ASS 相對大小，不是影片像素）；Outline 0～3、Shadow 0～2；Vertical margin 4～60，位置 Bottom/Top。Background opacity 0% 使用黑描邊，非零為黑底字幕框（百分比越大越不透明）。不要遮住 Test Result、START FQC TEST 等關鍵欄位。
+4. Font size 調整 10～26（ASS 相對大小，不是影片像素）；Outline 0～3、Shadow 0～2；Vertical margin 4～60，位置 Bottom（底部置中）／Top（頂部置中）。RC8 已修正 RC7 的 Top 左側置中問題，請分別預覽確認。Background opacity 0% 使用黑描邊，非零為黑底字幕框（百分比越大越不透明）。不要遮住 Test Result、START FQC TEST 等關鍵欄位。
 5. 按 Apply（Ctrl+Enter）；已載入的專案會保存樣式。按 Cancel 不套用。
 6. 按 Preview Subtitle Style，開始秒數輸入 0（開頭）、100（1 分 40 秒）或 224（接近結尾），按 OK，等待實際輸出最多 10 秒的無聲預覽影片並開外部播放器。這是外觀及畫質確認用，不是語音同步預覽，不影響既有核准。
 7. 若字幕遮住操作欄位，回到 Subtitle Style，嘗試 size 12～14、Outline 1、Top 或更適合的 margin，再預覽。每次取樣畫面不同，請至少查首、中、尾。若選到無字幕時間，改其他開始秒數。
@@ -95,11 +95,11 @@
 
 ## 11｜成品輸出目錄與影片品質
 1. Audio 選 English 或 Original Chinese；Subtitle Language 選 English、Chinese、Bilingual 或 None；Subtitle Mode 選 Switchable（內嵌可開關）、Burn-in（燒錄到畫面）或 Sidecar only（MP4 + 外掛 SRT）。
-2. Video Quality 選 Preserve（預設）：保留原解析度；相容 H.264 且無 Burn-in 時可直接複製影像流，Burn-in 一律重編 CRF 21。High Quality：原解析度，重編 CRF 17。Balanced：最高高度 1080，CRF 21。Compact：最高高度 720，CRF 25。Custom：原解析度，依 Custom CRF = 16～30 重編。數字越小通常越清楚且檔案越大；高品質不保證無損。
-3. OPH 工廠教學先選 Preserve；若小字模糊試 High Quality；跨廠分享檔太大可用 Compact，但請核對畫面辨識會不會受影響。原始影片永遠不被覆寫。
+2. NEXT EXPORT SETTINGS 是下一次輸出的設定；LATEST COMPLETED EXPORT 是上一次已完成影片的實際結果，變更下拉選單不會改寫上一支影片。Video Quality 選 Preserve（預設）：保留原解析度；相容 H.264 且無 Burn-in 時可直接複製影像流，Burn-in 一律重編 CRF 21。High Quality：原解析度，重編 CRF 17。Balanced：最高高度 1080，CRF 21。Compact：最高高度 720，CRF 25。Custom：原解析度，依 Custom CRF = 16～30 重編。數字越小通常越清楚且檔案越大；高品質不保證無損。RC8 僅在 Custom 時啟用 CRF 欄位，其他畫質為灰色不可選，避免誤認為有套用手動值。
+3. OPH 工廠教學先選 Preserve + Burn-in；你已驗收的 RC7 範例為 243.92 MB → 8.80 MB（縮減 96.39%），字幕及畫質 OK。若還要壓縮，可試 Custom 23～25，比較同一影片的文字與容量；不保證每支影片都能達到此比例。若小字模糊試 High Quality；跨廠分享檔太大可用 Compact，但請核對畫面辨識會不會受影響。原始影片永遠不被覆寫。
 4. Preview Subtitle Style 完成後顯示 sample-based estimate（短片樣本位元率＋名義音訊位元率推估）；僅粗估，不保證容量，場景差異會造成誤差。調整設定後需重新預覽。
 5. Export destination (optional) → Browse 指定已存在資料夾，例如 D:\TrainingExport。每次產生唯一 Run_日期_時間_識別碼 子目錄。留空則維持原本 Project/07_export；Use Project Destination 可清空。目的地只在本次專案載入期間有效，換專案會清空，避免輸出到上一機種。
-6. 按 Render & Verify MP4。等待渲染及完整影音解碼與檔案雜湊驗證；成功顯示 Technical PASS - HUMAN REVIEW REQUIRED，且下方顯示原始與輸出容量及縮減百分比。
+6. 按 Render & Verify MP4。等待渲染及完整影音解碼與檔案雜湊驗證；成功顯示 Technical PASS - HUMAN REVIEW REQUIRED，且 LATEST COMPLETED EXPORT 顯示實際聲音、字幕模式、畫質、CRF（或 Video stream copied）、字幕樣式、原始與輸出容量及縮減百分比。若較舊影片缺少原 QA report，實際設定顯示 unavailable，不猜測。輸出按鈕固定於頁面上方，捲動設定不會隱藏。
 7. 按 Open Export Folder，應進入剛產生的 Run_ 資料夾，而非 EXE/RC4 舊資料夾。MP4 是成品；同目錄有對應 SRT（選字幕時）及 QA_report.json。進度為工作指示，不是精確百分比。
 
 ## 12｜人工 QA 及最終放行
@@ -118,10 +118,10 @@
 - 若卡住可按 Cancel Job，等待取消完成再退出。不可直接刪除使用中的 .project.lock。中文路徑若 Whisper 暫存失敗，依提示選可寫 ASCII TEMP/TMP 後重啟；不使用未知第三方工具。
 - 回報請提供版本、操作步驟、截圖、Settings & Logs、execution.jsonl、debug.log、voice_timing.csv（若有）、QA_report.json。若為編譯異常提供 GitHub Actions 完整失敗步驟。勿未授權上傳機密影片或登入資訊。
 
-## 14｜RC7 首次驗收清單
-- 保留 RC6 成功版本，確認 RC7 依賴 READY、Zira Test Voice 可聽。
-- 先使用備份 Save Project As，確認 RC6 舊稿、語音及核准保留，新輸出不跑到原專案。
-- 切換 Timeline、打開 Edit Selected、AI Request 及 Subtitle Style 視窗，驗證 Windows 縮放與所有底部按鍵。
-- Preview Subtitle Style 0、100、224 秒，確認字幕不遮重要按鈕；以 Preserve 輸出至自訂中文/空格路徑，播放驗收。
-- 再以新專案走完整流程（含真實 Whisper、SAPI），測試 Balanced/Compact/High Quality/Custom，對比檔案大小與小字可讀性。
-- RC7 的 Windows 11 EXE、真實 Whisper/SAPI 及 DPI 視覺驗收仍需實機確認。若 RC7 異常，可退回未修改的 RC6 程式及原專案備份。
+## 14｜RC8 首次驗收清單
+- 保留 RC7 成功版本，確認 RC8 依賴 READY、Zira Test Voice 可聽。
+- 先使用備份 Save Project As，確認 RC7 舊稿、語音及核准保留，新輸出不跑到原專案。
+- 確認八個主頁籤及 Timeline 兩個子頁籤選取時深藍底白字，未選取淺藍灰底。切換 Timeline、打開 Edit Selected、AI Request 及 Subtitle Style 視窗，驗證 Windows 縮放與所有底部按鍵。
+- 分別設定 Top、Bottom 並 Apply，再 Preview Subtitle Style 0、100、224 秒，確認分別置中在上方、下方且不遮重要按鈕；以 Preserve 輸出至自訂中文/空格路徑，播放驗收。
+- 確認 Preserve 時 Custom CRF 灰色、Custom 時可選 25；更改選項後上一支已輸出影片的 Actual 欄不應變動。再以新專案走完整流程（含真實 Whisper、SAPI），測試 Balanced/Compact/High Quality/Custom，對比檔案大小與小字可讀性。
+- RC8 的 Windows 11 EXE、真實 Whisper/SAPI 及 DPI 視覺驗收仍需實機確認。若 RC8 異常，可退回未修改的 RC7 程式及原專案備份。

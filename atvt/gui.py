@@ -10,8 +10,8 @@ from .media import *
 from .voice import *
 from .translation import approved_api
 from .dependencies import Dependencies, environment_check, choose_voice
-from .ui_layout import place, scroll_text, literal_replace
-from .export_options import DEFAULT_STYLE, LEGACY_STYLE, QUALITIES, style_options
+from .ui_layout import place, scroll_text, literal_replace, configure_navigation
+from .export_options import DEFAULT_STYLE, LEGACY_STYLE, QUALITIES, style_options, latest_export_options
 
 CONFIG=Path(os.environ.get('LOCALAPPDATA',str(Path.home()))) / 'AITrainingVideoTool' / 'settings.json'
 def open_local(path):
@@ -31,7 +31,7 @@ class App:
         self.environment_status=tk.StringVar(value='Environment: CHECKING')
         self.header=tk.StringVar(value='No project loaded')
         self.quick=tk.StringVar(value='Quick')
-        self.style=ttk.Style(); self.style.configure('TNotebook.Tab',padding=(14,8),font=('Segoe UI',10,'bold'))
+        self.style=ttk.Style(); configure_navigation(self.style)
         self.style.configure('TButton',padding=(8,5));self.style.configure('Treeview',rowheight=30)
         self.style.configure('Header.TLabel',font=('Segoe UI',17,'bold'))
         header=ttk.Frame(self.root,padding=(14,10));header.pack(fill='x')
@@ -49,6 +49,8 @@ class App:
         self.pages={}
         for name in ['Project','Transcribe','Review','Translation','Narration','Timeline','Export & QA','Settings & Logs']:
             outer=ttk.Frame(self.tabs);self.tabs.add(outer,text=name)
+            if name=='Export & QA':
+                self.export_actions=ttk.Frame(outer,padding=(12,4));self.export_actions.pack(side='top',fill='x')
             if name in ('Project','Narration','Export & QA','Settings & Logs'):
                 canvas=tk.Canvas(outer,highlightthickness=0);vert=ttk.Scrollbar(outer,orient='vertical',command=canvas.yview);canvas.configure(yscrollcommand=vert.set);vert.pack(side='right',fill='y');canvas.pack(fill='both',expand=True)
                 f=ttk.Frame(canvas,padding=12);wid=canvas.create_window((0,0),window=f,anchor='nw');f.bind('<Configure>',lambda e,c=canvas:c.configure(scrollregion=c.bbox('all')));canvas.bind('<Configure>',lambda e,c=canvas,w=wid:c.itemconfigure(w,width=e.width))
@@ -65,7 +67,7 @@ class App:
     def btn(self,parent,text,cmd,side='left'):
         b=ttk.Button(parent,text=text,command=lambda:self.safe(cmd));b.pack(side=side,padx=3,pady=3);self.controls.append(b);return b
     def line(self,parent,label,key,default='',browse=None,choices=None):
-        row=ttk.Frame(parent);row.pack(fill='x',pady=4);ttk.Label(row,text=label,width=24).pack(side='left')
+        row=ttk.Frame(parent);row.pack(fill='x',pady=4);ttk.Label(row,text=label,width=28).pack(side='left')
         if choices:w=ttk.Combobox(row,textvariable=self.v(key,default),values=choices,state='readonly')
         else:w=ttk.Entry(row,textvariable=self.v(key,default))
         w.pack(side='left',fill='x',expand=True,padx=5)
@@ -162,13 +164,15 @@ class App:
     def build_project(self):
         f=self.pages['Project'];self.note(f,'Create a reusable project for a completed Chinese narrated video. The original MP4 remains read-only.')
         self.line(f,'Model','new_model','OPH-4941');self.line(f,'Workflow','workflow','FQC');self.line(f,'Project Title','title','Training')
-        self.line(f,'Source video','source',browse='video');self.line(f,'Projects folder','parent',str(Path.home()/'AITrainingVideoProjects'),browse='dir')
+        self.line(f,'Source video (original)','source',browse='video');self.line(f,'New project parent folder','parent',str(Path.home()/'AITrainingVideoProjects'),browse='dir')
+        self.line(f,'Current project folder','current_project').configure(state='readonly')
+        self.note(f,'New project parent is used only by Create Project. Current project folder is the active working copy. Save Project As does not copy the original video.')
         r=self.strip(f);self.btn(r,'Create Project',self.new_project);self.btn(r,'Open Existing',self.open_project);self.btn(r,'Preview Source',lambda:open_local(self.require().data['source']));self.btn(r,'Export Profile',self.export_profile);self.btn(r,'Import Profile',self.import_profile)
         r=self.strip(f);self.btn(r,'Relink Source',self.relink_source);self.btn(r,'Save Project As',self.save_as)
         self.media_label=tk.StringVar(value='');ttk.Label(f,textvariable=self.media_label,wraplength=1050,justify='left').pack(anchor='w',pady=14)
     def relink_source(self):
         p=self.require();name=filedialog.askopenfilename(filetypes=[('Video','*.mp4 *.mov *.mkv')])
-        if name:self.start('Verify replacement source',lambda r:p.relink_source(name))
+        if name:self.start('Verify replacement source',lambda r:p.relink_source(name),lambda _:self.v('source').set(p.data['source']))
     def new_project(self):
         src=self.v('source').get();model=self.v('new_model').get();wf=self.v('workflow').get();title=self.v('title').get();parent=self.v('parent').get()
         if not Path(src).is_file():raise ToolError('Choose a valid video.')
@@ -472,17 +476,25 @@ class App:
         p.set_track('bi_sub',bilingual(p.data['en_sub'],p.data['zh']));self.refresh();self.timeline_tabs.select(1)
     def build_export(self):
         f=self.pages['Export & QA'];self.note(f,'Audio, subtitle language, subtitle mode and compression are separate. Source picture stays unchanged in Preserve + switchable mode when compatible.')
-        r=self.strip(f);self.btn(r,'Render & Verify MP4',self.export);self.btn(r,'Play Latest Export',self.play_export);self.btn(r,'Approve Latest Final',self.approve_final)
-        r=self.strip(f);self.btn(r,'Open Project Folder',self.open_folder);self.btn(r,'Open Export Folder',lambda:open_local(Path(self.latest()[1]['path']).parent))
+        r=self.strip(self.export_actions);self.btn(r,'Render & Verify MP4',self.export);self.btn(r,'Play Latest Export',self.play_export);self.btn(r,'Approve Latest Final',self.approve_final)
+        r=self.strip(self.export_actions);self.btn(r,'Open Project Folder',self.open_folder);self.btn(r,'Open Export Folder',lambda:open_local(Path(self.latest()[1]['path']).parent))
+        ttk.Label(f,text='NEXT EXPORT SETTINGS',style='Section.TLabel').pack(anchor='w',pady=(4,5))
         self.line(f,'Audio','audio_mode','English',choices=['English','Original Chinese']);self.line(f,'Subtitle Language','sub_lang','English',choices=['English','Chinese','Bilingual','None']);self.line(f,'Subtitle Mode','sub_mode','Switchable',choices=['Switchable','Burn-in','Sidecar only']);self.line(f,'Video Quality','quality','Preserve',choices=QUALITIES)
-        self.line(f,'Custom CRF (16–30)','custom_crf','21',choices=[str(n) for n in range(16,31)])
+        self.crf_box=self.line(f,'Custom CRF (16–30)','custom_crf','21',choices=[str(n) for n in range(16,31)])
+        self.v('quality').trace_add('write',self.update_crf_state);self.update_crf_state()
         self.line(f,'Export destination (optional)','export_destination','',browse='dir')
         self.note(f,'Blank destination = project/07_export. Each run creates a new folder. Custom CRF applies only to Custom quality; lower values mean higher quality / usually larger files.')
         r=self.strip(f);self.btn(r,'Subtitle Style',self.edit_style);self.btn(r,'Preview Subtitle Style',self.style_preview);self.btn(r,'Use Project Destination',lambda:self.v('export_destination').set(''))
         self.estimate_label=tk.StringVar();ttk.Label(f,textvariable=self.estimate_label,wraplength=1050).pack(anchor='w',pady=2)
         for k in ('sub_lang','sub_mode','quality','custom_crf','audio_mode'):self.v(k).trace_add('write',lambda *_:self.estimate_label.set(''))
         self.style_label=tk.StringVar();ttk.Label(f,textvariable=self.style_label,wraplength=1050).pack(anchor='w',pady=3);self.update_style_label()
-        self.export_label=tk.StringVar();ttk.Label(f,textvariable=self.export_label,wraplength=1050,justify='left').pack(anchor='w',pady=12)
+        ttk.Separator(f).pack(fill='x',pady=8)
+        ttk.Label(f,text='LATEST COMPLETED EXPORT (not the settings above)',style='Section.TLabel').pack(anchor='w')
+        self.export_label=tk.StringVar(value='No completed export.');ttk.Label(f,textvariable=self.export_label,wraplength=1050,justify='left').pack(anchor='w',pady=8)
+    def update_crf_state(self,*_):
+        self.crf_box.configure(state='readonly' if self.v('quality').get()=='Custom' else 'disabled')
+    def active_crf(self):
+        return int(self.v('custom_crf').get()) if self.v('quality').get()=='Custom' else 21
     def update_style_label(self):
         s=self.subtitle_style
         self.style_label.set(f"Burn-in only: {s['font']} / {s['color']} / size {s['size']} / outline {s['outline']} / {s['position']} / background opacity {s['background']}%")
@@ -500,7 +512,7 @@ class App:
         ttk.Button(footer,text='Apply',command=apply).pack(side='right')
         ttk.Button(footer,text='Cancel',command=win.destroy).pack(side='right',padx=4)
         ttk.Button(footer,text='RC6 Style',command=lambda:preset(LEGACY_STYLE)).pack(side='left')
-        ttk.Button(footer,text='RC7 Default',command=lambda:preset(DEFAULT_STYLE)).pack(side='left',padx=4)
+        ttk.Button(footer,text='RC8 Default',command=lambda:preset(DEFAULT_STYLE)).pack(side='left',padx=4)
         body=ttk.Frame(win,padding=8);body.pack(fill='both',expand=True)
         canvas=tk.Canvas(body,highlightthickness=0);bar=ttk.Scrollbar(body,orient='vertical',command=canvas.yview)
         canvas.configure(yscrollcommand=bar.set);bar.pack(side='right',fill='y');canvas.pack(side='left',fill='both',expand=True)
@@ -519,7 +531,7 @@ class App:
         ff,_=self.tools()
         start=simpledialog.askfloat('Preview Subtitle Style','Start time in seconds (renders up to 10 seconds, silent video):',initialvalue=0,minvalue=0,maxvalue=p.duration/1000,parent=self.root)
         if start is None:return
-        lang=self.v('sub_lang').get();quality=self.v('quality').get();style=dict(self.subtitle_style);crf=int(self.v('custom_crf').get())
+        lang=self.v('sub_lang').get();quality=self.v('quality').get();style=dict(self.subtitle_style);crf=self.active_crf()
         def done(out):
             length=min(10,p.duration/1000-start)
             estimate=(out.stat().st_size/length+(96000 if quality=='Compact' else 128000)/8)*p.duration/1000
@@ -530,7 +542,7 @@ class App:
         p=self.require();ff,fp=self.tools()
         opts=[self.v(k).get() for k in ('audio_mode','sub_lang','sub_mode','quality')]
         dest=self.v('export_destination').get().strip() or None
-        style=dict(self.subtitle_style);crf=int(self.v('custom_crf').get())
+        style=dict(self.subtitle_style);crf=self.active_crf()
         self.start('Export / technical verification',lambda r:export_video(p,ff,fp,r,*opts,destination=dest,style=style,custom_crf=crf),
                    lambda out:messagebox.showinfo(APP_NAME,'Technical verification PASS. Play Latest Export and review before approval.\n'+str(out)))
     def latest(self):
@@ -603,7 +615,7 @@ class App:
         if not self.project:return
         p=self.project;d=p.data
         self.header.set(d['model']+' / '+d['title']+'    —    '+VERSION)
-        m=d['media'];self.media_label.set(f"Project: {p.root}\nSource: {d['source']}\nDuration: {tc(p.duration)} | {m['width']} × {m['height']} | {m['codec']} | audio streams: {len(m['audio'])}\nProfile: {d['workflow']}")
+        m=d['media'];self.v('current_project').set(str(p.root));self.media_label.set(f"Project: {p.root}\nSource: {d['source']}\nDuration: {tc(p.duration)} | {m['width']} × {m['height']} | {m['codec']} | audio streams: {len(m['audio'])}\nProfile: {d['workflow']}")
         for k,t in self.trees.items():
             sel=t.selection();t.delete(*t.get_children())
             for x in d[k]:
@@ -617,11 +629,12 @@ class App:
         except OSError:source_bytes=0;source_size='Missing or inaccessible'
         out=f"Source size: {source_size}"
         if d['exports']:
-            e=d['exports'][-1];out+='\n'+e['status']+'\n'+e['path']
+            e=d['exports'][-1];out+='\n'+e['status']+'\n'+latest_export_options(e)+'\n'+e['path']
             target=Path(e['path'])
             try:
                 m=target.stat().st_size
                 out+=f'\nOutput: {m/1e6:.2f} MB'
                 if source_bytes:out+=f' | Size change: {100*(1-m/source_bytes):.2f}% reduction'
             except OSError:out+='\nExport file is missing or inaccessible.'
+        if not d['exports']:out+='\nNo completed export for this project.'
         self.export_label.set(out)

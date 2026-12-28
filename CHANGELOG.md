@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc8 (2026-12-28)
+- Maintenance release based on operator-accepted RC7. Main and Timeline tabs have high contrast using the clam ttk theme.
+- Fix actual top-center ASS burn-in via FFmpeg force_style internal SSA alignment 6 (RC7 used 8, middle-left). Bottom unchanged; frame-coordinate regression covers preview and final.
+- Clarify current project path vs new project parent; refresh source field after successful relink.
+- Enable Custom CRF only in Custom mode; separate next-run settings and latest completed run's actual settings from QA data. Pin export action rows above scrolling settings.
+- Preserve core project schema and approval behavior, dependency versions, SAPI, Whisper, video quality and subtitle modes; additive export options metadata only. Updated step-by-step Chinese guide and Windows UAT.
+
 ## 1.0.0-rc7 (2026-12-24)
 - Preserve RC6 dependency lock, Whisper staging, SAPI COM, narration timing/cache, approval logic, schema 1 and existing export modes.
 - Independent Save Project As (tracks, approvals, voice, logs; prior final exports remain at source); optional per-project-session export destination and Open Export Folder. No automatic deletion of project locks.

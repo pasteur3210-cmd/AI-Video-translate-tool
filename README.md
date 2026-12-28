@@ -1,15 +1,21 @@
-# AI Training Video Tool V1.0 RC7
+# AI Training Video Tool V1.0 RC8
 **Status: release candidate, NOT a validated Windows production release.**  
-Version 1.0.0-rc7 (Windows 11 English x64). Source package; no prebuilt EXE.
+Version 1.0.0-rc8 (Windows 11 English x64). Source package; no prebuilt EXE.
 
 ## Build on GitHub (no Python on operator PC)
 1. Extract the Clean GitHub Upload ZIP. Upload contents of the extracted root (including the hidden .github folder), not the ZIP itself, to a private GitHub repository.
 2. Open Actions → Windows Build → Run workflow (or push to main/master).
-3. Wait for all steps to pass, then download artifact `AITrainingVideoTool_V1.0_RC7_Windows`.
+3. Wait for all steps to pass, then download artifact `AITrainingVideoTool_V1.0_RC8_Windows`.
 4. Extract the ENTIRE artifact; double-click `AITrainingVideoTool.exe` in the folder. Keep _internal/resource files. Do not run from inside ZIP.
 5. First run automatically checks the packaged FFmpeg, FFprobe, Whisper CPU engine, model, installed voices and output folder. Leave the four override fields blank; choose Use Bundled Defaults if stale settings were carried from RC1. Keep the full artifact, including tools/, models/, tools_manifest.json, THIRD_PARTY_NOTICES/ and _internal/. No separately installed tools or Python are required for packaged media operations.
 6. Windows SAPI normally uses an installed en-US female voice (Zira preferred). Another voice requires explicit choice; no silent male fallback. Settings → Time & language → Speech / Language & region, install approved US English speech pack if missing. Run Check Installed Voices. RC7 retains RC6 Windows desktop SAPI COM; no PowerShell speech script or policy change. Select Test Voice to play a short sample. If COM is blocked by company policy, consult IT.
 7. Actual runner output and Windows operator test are required before formal release. GitHub runner is Windows Server, not Windows 11. Local automated fit/export tests use silent fixtures only. Native Windows self-test enumerates COM voices and tries a short WAV if an en-US female voice is present; actual operator voice/sync approval is mandatory. CI ASCII and Unicode silence smoke checks actual CLI/model loading, not transcription accuracy.
+
+## RC8 maintenance changes
+- Selected main and Timeline tabs use dark blue / white; unselected tabs use light blue-gray / dark text. Clam ttk theme makes the colors visible rather than relying on native Windows tab rendering.
+- Current project folder is read-only; new project parent is separate; source stays at the original location unless relinked.
+- Fix top-centered Burn-in alignment in both style preview and export. Bottom default unchanged.
+- Custom CRF is selectable only in Custom quality. Latest completed export settings are independent of next export selections; fixed export action buttons remain visible when scrolling.
 
 ## Dependencies
 - GitHub Actions downloads locked FFmpeg 9.1 Essentials, whisper.cpp v1.9.2 x64 CPU and multilingual ggml-small-q5_1.bin at build time, checks SHA-256, stages binaries/DLLs/model/notices, then runs absolute-path bundle gates. No runtime download or default PATH fallback. Network access to the upstream GitHub/Hugging Face hosts is needed on the build runner only. If a locked download changes or is blocked, the build fails and no artifact is released. See dependencies.lock.json and docs/THIRD_PARTY_NOTICES.md; private internal evaluation only until redistribution review.
@@ -31,7 +37,7 @@ Version 1.0.0-rc7 (Windows 11 English x64). Source package; no prebuilt EXE.
 01_extract/zh_input.wav; 02_asr/zh_raw.srt/.txt; 03_review/zh_corrected.srt/.txt; 04_translation/en_narration.srt/.txt; 05_voice/segments/, voice_timing.csv, english_master.wav, english.mp3; 06_subtitles/en_subtitles.srt/.txt, bilingual.srt/.txt; 07_export/Run_*/MP4, matching SRT when selected, QA_report.json, manual_approval.json; logs/execution.jsonl, debug.log; verification/revisions and warning files.
 
 ## Runtime and release limits
-- Windows real SAPI, Whisper accuracy, DLL compatibility and GUI layout/DPI must be tested on your PC. This RC7 source has not yet been run on the actual GitHub Windows runner. API needs provider approval, not tested against a real endpoint.
+- Windows real SAPI, Whisper accuracy, DLL compatibility and GUI layout/DPI must be tested on your PC. This RC8 source has not yet been run on the actual GitHub Windows runner. API needs provider approval, not tested against a real endpoint.
 - 16m28s original media & 62-segment long guide not provided for full integration; synthetic 987.5-second timeline test is not real speech/video validation.
 - Preview is external registered player; no embedded real-time playback or graphical draggable timeline. Review/edit narration uses direct text fields. Other structured editing still uses scrollable JSON.
 - Only technical decode/stream/timing checks labeled TECHNICAL PASS; manual approval requires playback and specification verification.

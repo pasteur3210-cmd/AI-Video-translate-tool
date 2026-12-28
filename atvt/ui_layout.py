@@ -47,3 +47,23 @@ def literal_replace(rows,find,replacement):
     if not find:raise ValueError('Find text cannot be empty.')
     count=sum(r['text'].count(find) for r in rows)
     return [dict(r,text=r['text'].replace(find,replacement)) for r in rows],count
+
+
+# Clam renders mapped notebook colors on Windows; native vista ignores many
+# ttk background maps. Keep the same widget layout, actions and keyboard focus.
+TAB_SELECTED='#174A78'
+TAB_NORMAL='#E1E8F0'
+TAB_HOVER='#C4D9EE'
+TAB_TEXT='#203C57'
+
+def configure_navigation(style):
+    style.theme_use('clam')
+    style.configure('TNotebook',background='#D1DAE5',bordercolor='#A6B7C8',tabmargins=(2,4,2,0))
+    style.configure('TNotebook.Tab',padding=(14,8),font=('Segoe UI',10,'bold'),
+                    background=TAB_NORMAL,foreground=TAB_TEXT,bordercolor='#A6B7C8')
+    style.map('TNotebook.Tab',
+              background=[('selected',TAB_SELECTED),('active',TAB_HOVER),('!selected',TAB_NORMAL)],
+              foreground=[('selected','#FFFFFF'),('!selected',TAB_TEXT)],
+              lightcolor=[('selected',TAB_SELECTED),('!selected',TAB_NORMAL)],
+              darkcolor=[('selected',TAB_SELECTED),('!selected',TAB_NORMAL)])
+    style.configure('Section.TLabel',font=('Segoe UI',10,'bold'),foreground=TAB_SELECTED)

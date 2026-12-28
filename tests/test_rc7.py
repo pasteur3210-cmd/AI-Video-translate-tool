@@ -13,7 +13,7 @@ class RC7Options(unittest.TestCase):
         self.assertIn('FontSize=18',burn_filter('English'))
         self.assertIn('FontSize=14',burn_filter('English',DEFAULT_STYLE))
         self.assertIn('Microsoft JhengHei',burn_filter('Chinese',DEFAULT_STYLE))
-        self.assertIn('Alignment=8',burn_filter('English',dict(DEFAULT_STYLE,position='Top',background=40)))
+        self.assertIn('Alignment=6',burn_filter('English',dict(DEFAULT_STYLE,position='Top',background=40)))
         self.assertIn('BorderStyle=3',burn_filter('English',dict(DEFAULT_STYLE,background=40)))
     def test_invalid_filter_and_encoding(self):
         for k,v in [('font',"Arial',scale=2"),('size',100),('background',101),('position','Center'),('outline',True),('color','bad')]:
